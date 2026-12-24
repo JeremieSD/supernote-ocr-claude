@@ -1,0 +1,56 @@
+/**
+ * How the plugin was entered. Button presses arrive from the device outside
+ * of React (and possibly before the screen exists), so they are parked here
+ * until the app picks them up.
+ */
+
+export type Entry =
+  /** The toolbar button: show the plugin where it was left. */
+  | {kind: 'home'}
+  /** The settings button in the device's plugin list. */
+  | {kind: 'settings'}
+  /** `text` is read the moment the button is pressed, while the selection still exists. */
+  | {kind: 'capture'; from: 'lasso' | 'selection'; text: Promise<string>}
+  /** The plugin came back to the front. */
+  | {kind: 'resume'};
+
+export type EntryListener = (entry: Entry) => void;
+export type EntrySource = (listener: EntryListener) => () => void;
+
+let pending: Entry | null = null;
+const listeners = new Set<EntryListener>();
+
+export function announce(entry: Entry): void {
+  if (listeners.size === 0) {
+    // Nobody is listening yet. A button press is kept for later; "came back
+    // to the front" needs no keeping, the screen is drawn fresh anyway.
+    if (entry.kind !== 'resume') {
+      pending = entry;
+    }
+    return;
+  }
+  listeners.forEach(listener => listener(entry));
+}
+
+/** Calls `listener` for every entry from now on, starting with one that is waiting. */
+export const subscribe: EntrySource = listener => {
+  listeners.add(listener);
+  if (pending) {
+    const entry = pending;
+    pending = null;
+    listener(entry);
+  }
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+/** For tests. */
+export function resetEntries(): void {
+  pending = null;
+  listeners.clear();
+}
+
+export const BUTTON_TOOLBAR = 100;
+export const BUTTON_LASSO = 200;
+export const BUTTON_SELECTION = 300;
