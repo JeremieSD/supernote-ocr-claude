@@ -259,6 +259,7 @@ export class Session {
       this.secrets = emptySecrets();
       this.log.warn('Could not read the stored password or token: ' + errorMessage(error));
     }
+    this.log.hide([this.secrets.webdavPassword, this.secrets.githubToken]);
     this.exportState = parseExportState(await readTextIfExists(fs, this.dataFile('export-state.json')));
     this.lastSync = null;
     try {
@@ -285,6 +286,7 @@ export class Session {
     const file = this.secretsFile();
     await atomicWriteText(this.device.fs, file, serialiseSecrets(next));
     this.secrets = {...next};
+    this.log.hide([next.webdavPassword, next.githubToken]);
   }
 
   /** Reads settings from a file copied to the device, and blanks the secrets in it. */

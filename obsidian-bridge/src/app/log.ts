@@ -39,11 +39,26 @@ export function scrub(message: string): string {
 export class AppLog implements Logger {
   private lines: string[] = [];
   private dirty = false;
+  private hidden: string[] = [];
 
   constructor(private readonly fs: FsAdapter, private readonly path: string, private readonly now: () => Date) {}
 
+  /**
+   * The stored password and token. They are not put into messages anywhere,
+   * but a server may repeat one in an error, so they are also removed from
+   * every line by value. Very short values are left alone: hiding "a" would
+   * only make the log unreadable.
+   */
+  hide(values: string[]): void {
+    this.hidden = values.filter(value => value.length >= 4);
+  }
+
   private add(level: string, message: string): void {
-    this.lines.push(stamp(this.now()) + ' ' + level + ' ' + scrub(message).replace(/\s*\n\s*/g, ' '));
+    let text = scrub(message);
+    for (const value of this.hidden) {
+      text = text.split(value).join('\u2026');
+    }
+    this.lines.push(stamp(this.now()) + ' ' + level + ' ' + text.replace(/\s*\n\s*/g, ' '));
     if (this.lines.length > MAX_LINES) {
       this.lines.splice(0, this.lines.length - MAX_LINES);
     }

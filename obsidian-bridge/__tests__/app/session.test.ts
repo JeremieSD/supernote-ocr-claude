@@ -430,6 +430,23 @@ describe('the log', () => {
     expect(scrub('nothing secret here')).toBe('nothing secret here');
   });
 
+  it('hides the stored password and token even when a server repeats them', async () => {
+    const device = new FakeDevice();
+    const session = new Session(device);
+    await session.load();
+    await session.saveSecrets({webdavPassword: 'correct horse', githubToken: 'plain-token-value'});
+    session.log.error('Server said: login "me" with "correct horse" was refused (plain-token-value)');
+    expect(session.log.all().join('\n')).not.toContain('correct horse');
+    expect(session.log.all().join('\n')).not.toContain('plain-token-value');
+    expect(session.log.all().join('\n')).toContain('Server said: login "me" with "\u2026" was refused');
+
+    // After a restart the stored values are known again.
+    const again = new Session(device);
+    await again.load();
+    again.log.warn('still correct horse');
+    expect(again.log.all().join('\n')).not.toContain('correct horse');
+  });
+
   it('is kept on the device and trimmed', async () => {
     const device = new FakeDevice();
     const session = new Session(device);
