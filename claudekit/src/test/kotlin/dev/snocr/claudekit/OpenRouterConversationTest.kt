@@ -21,7 +21,7 @@ class OpenRouterConversationTest {
     @BeforeEach fun setUp() { server = MockWebServer(); server.start() }
     @AfterEach fun tearDown() { server.shutdown() }
 
-    private fun config(modelId: String = "google/gemini-2.0-flash-001") = AiConfig(
+    private fun config(modelId: String = "google/gemini-3.5-flash-lite") = AiConfig(
         provider = AiProvider.OPENROUTER,
         apiKey = "or-key",
         modelId = modelId,
@@ -35,7 +35,7 @@ class OpenRouterConversationTest {
 
     private fun answer(text: String = "Hi there.", finish: String = "stop"): String {
         val head = """: OPENROUTER PROCESSING
-data: {"model":"google/gemini-2.0-flash-001","choices":[{"delta":{"role":"assistant","content":""}}]}
+data: {"model":"google/gemini-3.5-flash-lite","choices":[{"delta":{"role":"assistant","content":""}}]}
 
 data: {"choices":[{"delta":{"content":"${text.take(2)}"}}]}
 
@@ -61,13 +61,13 @@ data: [DONE]
         assertEquals("Hi there.", result.text)
         assertEquals(listOf("Hi", " there."), deltas)
         assertEquals("end_turn", result.stopReason)
-        assertEquals("google/gemini-2.0-flash-001", result.servedBy)
+        assertEquals("google/gemini-3.5-flash-lite", result.servedBy)
 
         val request = server.takeRequest()
         assertEquals("/v1/chat/completions", request.path)
         assertEquals("Bearer or-key", request.getHeader("Authorization"))
         val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
-        assertEquals("google/gemini-2.0-flash-001", body["model"]!!.jsonPrimitive.content)
+        assertEquals("google/gemini-3.5-flash-lite", body["model"]!!.jsonPrimitive.content)
         val messages = body["messages"]!!.jsonArray
         assertEquals("system", messages[0].jsonObject["role"]!!.jsonPrimitive.content)
         val userParts = messages[1].jsonObject["content"]!!.jsonArray

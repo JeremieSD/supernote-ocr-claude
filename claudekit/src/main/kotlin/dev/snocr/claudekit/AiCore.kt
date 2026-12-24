@@ -42,13 +42,22 @@ object Models {
 
     // OpenRouter model ids change over time and new ones appear, so the app
     // also lets the user type a custom id. These are well-known multimodal
-    // (vision) models suitable for reading handwriting, cheapest first.
+    // (vision) models suitable for reading handwriting; the first one is the
+    // default. When removing an id that OpenRouter dropped, add it to
+    // REMOVED_OPENROUTER_IDS so saved settings keep working.
     val OPENROUTER = listOf(
-        ModelOption("google/gemini-2.0-flash-001", "Gemini 2.0 Flash — cheapest, vision", AiProvider.OPENROUTER),
-        ModelOption("google/gemini-2.5-flash", "Gemini 2.5 Flash — vision", AiProvider.OPENROUTER),
-        ModelOption("openai/gpt-4o-mini", "GPT-4o mini — vision", AiProvider.OPENROUTER),
-        ModelOption("anthropic/claude-3.5-sonnet", "Claude 3.5 Sonnet (via OpenRouter)", AiProvider.OPENROUTER),
-        ModelOption("qwen/qwen2.5-vl-72b-instruct", "Qwen2.5-VL 72B — vision", AiProvider.OPENROUTER),
+        ModelOption("anthropic/claude-haiku-5.5", "Claude Haiku 5.5 (recommended)", AiProvider.OPENROUTER),
+        ModelOption("qwen/qwen3.7-flash", "Qwen 3.7 Flash (cheapest)", AiProvider.OPENROUTER),
+        ModelOption("google/gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite", AiProvider.OPENROUTER),
+        ModelOption("openai/gpt-4o-mini", "GPT-4o mini", AiProvider.OPENROUTER),
+        ModelOption("qwen/qwen2.5-vl-72b-instruct", "Qwen2.5-VL 72B", AiProvider.OPENROUTER),
+    )
+
+    /** Ids this app used to offer that OpenRouter no longer serves. */
+    private val REMOVED_OPENROUTER_IDS = setOf(
+        "google/gemini-2.0-flash-001",
+        "google/gemini-2.5-flash",
+        "anthropic/claude-3.5-sonnet",
     )
 
     fun forProvider(provider: AiProvider): List<ModelOption> =
@@ -56,6 +65,14 @@ object Models {
 
     val DEFAULT_ANTHROPIC = ANTHROPIC.first()
     val DEFAULT_OPENROUTER = OPENROUTER.first()
+
+    /**
+     * The OpenRouter model to use for a saved id: the default when nothing is
+     * saved or the saved model was removed, otherwise the id unchanged (it may
+     * be a custom one the user typed).
+     */
+    fun resolveOpenRouterId(savedId: String?): String =
+        if (savedId == null || savedId in REMOVED_OPENROUTER_IDS) DEFAULT_OPENROUTER.id else savedId
 
     fun anthropicModel(id: String?): ModelOption? = ANTHROPIC.firstOrNull { it.id == id }
 }
