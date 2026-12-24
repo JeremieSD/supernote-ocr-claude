@@ -402,13 +402,40 @@ describe('exporting a notebook', () => {
     }
   });
 
-  it('keeps going when recognition hangs or fails on a page', async () => {
+  it('keeps going when recognition hangs or fails on a page, and says why', async () => {
     const {fs, source, deps} = setup();
     source.notes.get(NOTE.abs)!.pages[0].slow = true;
     const outcome = await exportNote({...deps, recogniseTimeoutMs: 20}, DEFAULT_EXPORT, NOTE);
     expect(outcome.pages).toBe(3);
     expect(outcome.pagesWithText).toBe(0);
+    expect([outcome.textFailures, outcome.textProblem]).toEqual([1, 'it took longer than 1 seconds']);
     expect(fs.text('/vault/Supernote/Work/Meeting.md')).toContain('## Page 1\n![[');
+
+    // The device refuses (here: recognition was never switched on). Every page
+    // is still exported as a picture, and the device's own words are kept.
+    const again = setup();
+    const activate = 'When first using handwriting recognition, please connect to Wi-Fi to activate it.';
+    again.source.notes.get(NOTE.abs)!.pages.forEach(page => {
+      page.fails = activate;
+    });
+    again.source.notes.get(NOTE.abs)!.pages[2].fails = 'something else';
+    const refused = await exportNote(again.deps, DEFAULT_EXPORT, NOTE);
+    expect([refused.pages, refused.pagesWithText, refused.textFailures]).toEqual([3, 0, 3]);
+    expect(refused.textProblem).toBe(activate);
+    expect(again.fs.tree('/vault').filter(f => f.endsWith('.png'))).toHaveLength(3);
+    const note = again.fs.text('/vault/Supernote/Work/Meeting.md') as string;
+    expect(note).toContain('## Page 3\n![[Supernote/attachments/Work/Meeting/page-003.png]]');
+    expect(note).not.toContain('Agenda');
+
+    // Pages without handwriting are not failures.
+    const fine = setup();
+    const ok = await exportNote(fine.deps, DEFAULT_EXPORT, NOTE);
+    expect([ok.pagesWithText, ok.textFailures, ok.textProblem]).toEqual([1, 0, null]);
+    // And when the text is not wanted, recognition is not even tried.
+    const off = setup();
+    off.source.notes.get(NOTE.abs)!.pages[0].fails = 'must not be asked';
+    const without = await exportNote(off.deps, {...DEFAULT_EXPORT, recogniseText: false}, NOTE);
+    expect([without.textFailures, without.textProblem]).toEqual([0, null]);
   });
 
   it('keeps what the user added to the note in Obsidian', async () => {

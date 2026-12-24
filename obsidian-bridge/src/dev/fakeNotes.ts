@@ -13,6 +13,8 @@ export interface FakePage {
   titles?: string[];
   /** Makes recognition of this page hang, like a device that is busy. */
   slow?: boolean;
+  /** Makes recognition of this page fail with this message. */
+  fails?: string;
 }
 
 export interface FakeNote {
@@ -58,6 +60,9 @@ export class FakeNoteSource implements NoteSource {
     const data = this.get(notePath).pages[page];
     if (data.slow) {
       return new Promise<PageText | null>(() => undefined);
+    }
+    if (data.fails) {
+      throw new Error(data.fails);
     }
     if (data.text === null || data.text === undefined) {
       return null;

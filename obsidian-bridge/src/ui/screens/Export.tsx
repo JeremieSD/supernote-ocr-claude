@@ -1,13 +1,15 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {View} from 'react-native';
 import type {OpenFile} from '../../app/device';
-import type {ExportBatchResult, NotebookRow} from '../../app/session';
+import {textTrouble, type ExportBatchResult, type NotebookRow} from '../../app/session';
 import {isNotebook, type ExportOutcome} from '../../core/export/noteExport';
 import {basename} from '../../core/paths';
 import {SyncError, errorMessage} from '../../core/sync/types';
 import {useApp} from '../context';
 import {Button, Gap, Notice, PagedList, Row, Screen, T, plural, when} from '../kit';
 import {space} from '../theme';
+
+const RETRY_HINT = 'Those pages are in the note as pictures. To try again, tap the notebook in the list.';
 
 const STATUS: Record<NotebookRow['status'], string> = {
   new: 'not exported',
@@ -168,6 +170,11 @@ export function Export() {
             {plural(o.imagesWritten, 'page image') + ' written, ' + o.imagesUnchanged + ' unchanged.'}
           </T>
         </Notice>
+        {o.textFailures > 0 ? (
+          <Notice warn title="Some handwriting could not be read">
+            {textTrouble(o) + ' ' + RETRY_HINT}
+          </Notice>
+        ) : null}
         <T small>It reaches Obsidian with the next sync.</T>
         <Gap />
         <Button label="Open the note" kind="primary" onPress={() => nav.push({name: 'reader', path: o.note})} />
@@ -191,6 +198,12 @@ export function Export() {
             {item.message}
           </Notice>
         ))}
+        {r.withoutText.slice(0, 5).map((item, i) => (
+          <Notice warn key={'text' + i} title={item.name}>
+            {item.message + (i === 0 ? ' ' + RETRY_HINT : '')}
+          </Notice>
+        ))}
+        {r.withoutText.length > 5 ? <T small>{'...and ' + (r.withoutText.length - 5) + ' more notebooks.'}</T> : null}
         <Gap />
         <Button label="Sync now" kind="primary" onPress={() => nav.replace({name: 'sync'})} />
         <Gap size={1} />

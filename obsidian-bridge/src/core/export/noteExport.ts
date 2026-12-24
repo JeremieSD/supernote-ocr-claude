@@ -12,7 +12,7 @@
 import {normaliseText} from '../bytes';
 import {atomicCopy, readTextIfExists, rewriteText, type FsAdapter} from '../fs';
 import {basename, dirname, joinAbs, joinRel, pathKey, sanitiseName, splitPath, stripExt} from '../paths';
-import {SyncError} from '../sync/types';
+import {SyncError, errorMessage} from '../sync/types';
 
 export interface ExportSettings {
   /** Vault folder the Markdown notes go to. */
@@ -50,7 +50,11 @@ export interface NoteSource {
   pageCount(notePath: string): Promise<number>;
   /** Renders a page (0-based) to a PNG at an absolute path ending in `.png`. */
   renderPage(notePath: string, page: number, pngPath: string, scale: number): Promise<void>;
-  /** Recognised handwriting of a page, or null when it cannot be recognised. */
+  /**
+   * Recognised handwriting of a page; null when the page has none to offer.
+   * Fails when recognition itself did not work - the page is then exported as
+   * a picture and the reason is passed on to the user.
+   */
   recognisePage(notePath: string, page: number): Promise<PageText | null>;
   /** Words marked as keywords anywhere in the notebook. */
   keywords(notePath: string, pages: number): Promise<string[]>;
@@ -405,20 +409,27 @@ export interface ExportOutcome {
   imagesWritten: number;
   imagesUnchanged: number;
   pagesWithText: number;
+  /** Pages whose handwriting could not be read (they are in the note as pictures only). */
+  textFailures: number;
+  /** Why, for the first of those pages. */
+  textProblem: string | null;
   noteChanged: boolean;
   /** Whether the copy of the notebook file was written. */
   originalCopied: boolean;
   record: ExportRecord;
 }
 
-function withTimeout<T>(work: Promise<T>, ms: number, onTimeout?: () => void): Promise<T | null> {
+type Timed<T> = {ok: true; value: T} | {ok: false; reason: string};
+
+/** Waits for `work`, but not for ever. Never fails: what went wrong is part of the answer. */
+function withTimeout<T>(work: Promise<T>, ms: number, onTimeout?: () => void): Promise<Timed<T>> {
   return new Promise(resolve => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
         onTimeout?.();
-        resolve(null);
+        resolve({ok: false, reason: 'it took longer than ' + Math.max(1, Math.round(ms / 1000)) + ' seconds'});
       }
     }, ms);
     work.then(
@@ -426,14 +437,14 @@ function withTimeout<T>(work: Promise<T>, ms: number, onTimeout?: () => void): P
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          resolve(value);
+          resolve({ok: true, value});
         }
       },
-      () => {
+      error => {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          resolve(null);
+          resolve({ok: false, reason: errorMessage(error)});
         }
       },
     );
@@ -460,6 +471,8 @@ export async function exportNote(
   let imagesWritten = 0;
   let imagesUnchanged = 0;
   let pagesWithText = 0;
+  let textFailures = 0;
+  let textProblem: string | null = null;
 
   for (let page = 0; page < pages; page++) {
     if (options.cancel?.cancelled) {
@@ -499,9 +512,17 @@ export async function exportNote(
     }
     let text: PageText | null = null;
     if (settings.recogniseText) {
-      text = await withTimeout(source.recognisePage(note.abs, page), deps.recogniseTimeoutMs ?? 60000, () => {
+      const started = (async () => source.recognisePage(note.abs, page))();
+      const read = await withTimeout(started, deps.recogniseTimeoutMs ?? 60000, () => {
         source.cancelRecognition?.().catch(() => undefined);
       });
+      if (read.ok) {
+        text = read.value;
+      } else {
+        // The page is still exported, as a picture.
+        textFailures++;
+        textProblem = textProblem ?? read.reason;
+      }
       if (text && text.text.trim().length > 0) {
         pagesWithText++;
       }
@@ -563,6 +584,8 @@ export async function exportNote(
     imagesWritten,
     imagesUnchanged,
     pagesWithText,
+    textFailures,
+    textProblem,
     noteChanged,
     originalCopied,
     record: {size: note.size, mtimeMs: note.mtimeMs, pages, settingsKey: settingsKey(settings)},

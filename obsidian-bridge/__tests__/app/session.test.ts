@@ -1,4 +1,4 @@
-import {Session, entryKind, summariseSync} from '../../src/app/session';
+import {Session, entryKind, summariseSync, textTrouble} from '../../src/app/session';
 import {scrub} from '../../src/app/log';
 import {opensNatively} from '../../src/app/device';
 import {defaultSettings} from '../../src/core/config';
@@ -263,7 +263,7 @@ describe('notebooks', () => {
     const {device, session} = await ready(withNotebooks);
     const seen: string[] = [];
     const batch = await session.exportChanged({onProgress: p => seen.push(p.index + ':' + p.name + ':' + p.page)});
-    expect(batch).toEqual({exported: 2, failed: [], cancelled: false, total: 2});
+    expect(batch).toEqual({exported: 2, failed: [], withoutText: [], cancelled: false, total: 2});
     expect(seen[0]).toBe('0:Work/Meeting.note:0');
     expect(device.fs.tree(VAULT)).toEqual([
       'Supernote/Journal.md',
@@ -273,7 +273,13 @@ describe('notebooks', () => {
       'Supernote/attachments/Work/Meeting/page-001.png',
     ]);
     expect((await session.listNotebooks()).map(r => r.status)).toEqual(['exported', 'exported']);
-    expect(await session.exportChanged()).toEqual({exported: 0, failed: [], cancelled: false, total: 0});
+    expect(await session.exportChanged()).toEqual({
+      exported: 0,
+      failed: [],
+      withoutText: [],
+      cancelled: false,
+      total: 0,
+    });
 
     // The memory of what was exported survives a restart.
     const again = new Session(device);
@@ -286,6 +292,33 @@ describe('notebooks', () => {
       'Journal.note:changed',
       'Work/Meeting.note:exported',
     ]);
+  });
+
+  it('says which notebooks have pages whose handwriting could not be read', async () => {
+    const {device, session} = await ready(withNotebooks);
+    const activate = 'When first using handwriting recognition, please connect to Wi-Fi to activate it.';
+    for (const note of device.notes.notes.values()) {
+      note.pages[0].fails = activate;
+    }
+    const batch = await session.exportChanged();
+    expect(batch.failed).toEqual([]);
+    expect(batch.exported).toBe(batch.total);
+    expect(batch.withoutText).toHaveLength(batch.total);
+    expect(batch.withoutText[0].message).toMatch(/^The handwriting on .* could not be read: When first using/);
+    expect(session.log.all().join('\n')).toContain('could not be read: ' + activate);
+    // The pictures are there; the notebooks count as exported and can be exported again by hand.
+    expect((await session.listNotebooks()).every(note => note.status === 'exported')).toBe(true);
+
+    expect(textTrouble({textFailures: 0, pages: 3, textProblem: null} as never)).toBe('');
+    expect(textTrouble({textFailures: 1, pages: 1, textProblem: null} as never)).toBe(
+      'The handwriting on the page could not be read.',
+    );
+    expect(textTrouble({textFailures: 3, pages: 3, textProblem: 'why'} as never)).toBe(
+      'The handwriting on all 3 pages could not be read: why.',
+    );
+    expect(textTrouble({textFailures: 2, pages: 5, textProblem: 'why'} as never)).toBe(
+      'The handwriting on 2 of 5 pages could not be read: why.',
+    );
   });
 
   it('keeps going when one notebook cannot be exported', async () => {
@@ -445,6 +478,29 @@ describe('the log', () => {
     await again.load();
     again.log.warn('still correct horse');
     expect(again.log.all().join('\n')).not.toContain('correct horse');
+  });
+
+  it('records what the storage check at start-up found, and nothing when all is well', async () => {
+    const device = new FakeDevice() as FakeDevice & {checkStorage?: () => Promise<string>};
+    const quiet = new Session(device);
+    device.checkStorage = async () => '';
+    await quiet.load();
+    expect(quiet.log.all()).toEqual([]);
+
+    device.checkStorage = async () => 'Storage check: this device does not handle "#" in file names as expected.';
+    const warned = new Session(device);
+    await warned.load();
+    expect(warned.log.all()).toEqual([
+      '2026-12-24 09:05:00 warn  Storage check: this device does not handle "#" in file names as expected.',
+    ]);
+
+    // A check that breaks does not stop the plugin from starting.
+    device.checkStorage = async () => {
+      throw new Error('no such folder');
+    };
+    const broken = new Session(device);
+    await broken.load();
+    expect(broken.log.all().pop()).toBe('2026-12-24 09:05:00 warn  Storage check failed: no such folder');
   });
 
   it('is kept on the device and trimmed', async () => {

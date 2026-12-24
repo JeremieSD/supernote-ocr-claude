@@ -110,8 +110,28 @@ export interface ExportBatchProgress {
 export interface ExportBatchResult {
   exported: number;
   failed: Array<{name: string; message: string}>;
+  /** Notebooks that were exported, but with pages whose handwriting could not be read. */
+  withoutText: Array<{name: string; message: string}>;
   cancelled: boolean;
   total: number;
+}
+
+/** One sentence about the pages of an export whose handwriting could not be read; '' when there are none. */
+export function textTrouble(outcome: ExportOutcome): string {
+  if (outcome.textFailures === 0) {
+    return '';
+  }
+  return (
+    'The handwriting on ' +
+    (outcome.textFailures === outcome.pages
+      ? outcome.pages === 1
+        ? 'the page'
+        : 'all ' + outcome.pages + ' pages'
+      : outcome.textFailures + ' of ' + outcome.pages + ' pages') +
+    ' could not be read' +
+    (outcome.textProblem ? ': ' + outcome.textProblem : '') +
+    '.'
+  );
 }
 
 function plural(n: number, one: string, many: string): string {
@@ -251,6 +271,12 @@ export class Session {
     const fs = this.device.fs;
     await fs.mkdirp(this.device.paths.dataDir);
     await this.log.load();
+    if (this.device.checkStorage) {
+      const note = await this.device.checkStorage().catch(error => 'Storage check failed: ' + errorMessage(error));
+      if (note.length > 0) {
+        this.log.warn(note);
+      }
+    }
     this.settings = parseSettings(await readTextIfExists(fs, this.dataFile('settings.json')));
     this.secretsInSharedStorage = this.device.paths.privateDir === null;
     try {
@@ -520,6 +546,9 @@ export class Session {
         ' with text) to ' +
         outcome.note,
     );
+    if (outcome.textFailures > 0) {
+      this.log.warn(note.rel + ': ' + textTrouble(outcome));
+    }
     return outcome;
   }
 
@@ -556,7 +585,7 @@ export class Session {
     cancel?: CancelToken;
   }): Promise<ExportBatchResult> {
     const todo = (await this.listNotebooks()).filter(note => note.status !== 'exported');
-    const result: ExportBatchResult = {exported: 0, failed: [], cancelled: false, total: todo.length};
+    const result: ExportBatchResult = {exported: 0, failed: [], withoutText: [], cancelled: false, total: todo.length};
     for (let i = 0; i < todo.length; i++) {
       if (options.cancel?.cancelled) {
         result.cancelled = true;
@@ -564,12 +593,15 @@ export class Session {
       }
       const note = todo[i];
       try {
-        await this.exportOne(note, {
+        const outcome = await this.exportOne(note, {
           cancel: options.cancel,
           onProgress: (page, pages) =>
             options.onProgress?.({index: i, total: todo.length, name: note.rel, page, pages}),
         });
         result.exported++;
+        if (outcome.textFailures > 0) {
+          result.withoutText.push({name: note.rel, message: textTrouble(outcome)});
+        }
       } catch (error) {
         if (error instanceof SyncError && error.code === 'cancelled') {
           result.cancelled = true;
