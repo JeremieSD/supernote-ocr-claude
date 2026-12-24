@@ -54,11 +54,12 @@ async function host<T>(what: string, call: Promise<unknown>): Promise<T> {
 }
 
 async function requirePermission(permission: string, reason: string) {
-  if ((await PluginManager.hasPermission(permission)) === 1) {
+  // 0 is no and -1 is dismissed; 1 is "this time" and 2 is "always".
+  if ((await PluginManager.hasPermission(permission)) > 0) {
     return;
   }
   const answer = await PluginManager.requestPermission(permission, reason);
-  if (answer !== 1 && answer !== 2) {
+  if (!(answer > 0)) {
     throw new Error(`Permission needed: ${reason}`);
   }
 }

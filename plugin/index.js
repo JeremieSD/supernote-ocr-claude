@@ -6,7 +6,7 @@ import {AppRegistry, Image} from 'react-native';
 import {PluginManager} from 'sn-plugin-lib';
 import App from './App';
 import {name as appName} from './app.json';
-import {openScreen} from './src/navigation';
+import {openFromButton} from './src/navigation';
 
 const LASSO_TOOLBAR = 2;
 const FULL_SCREEN = 1;
@@ -18,13 +18,13 @@ PluginManager.init();
 PluginManager.registerButtonListener({
   onButtonPress: event => {
     if (event.id === ASK_BUTTON) {
-      openScreen('ask');
+      openFromButton('ask', Date.now());
     }
   },
 });
 PluginManager.registerConfigButtonListener({
   onClick: () => {
-    openScreen('settings');
+    openFromButton('settings', Date.now());
     PluginManager.showPluginView();
   },
 });

@@ -16,6 +16,22 @@ export function openScreen(name: Screen['name']): void {
   listeners.forEach(listener => listener());
 }
 
+const SAME_TAP_MS = 700;
+let lastPress = {name: '', at: 0};
+
+/**
+ * For button presses from the notebook. It may report one tap more than once,
+ * and each report would otherwise start another paid request.
+ */
+export function openFromButton(name: Screen['name'], now: number): boolean {
+  const repeated = name === lastPress.name && now - lastPress.at < SAME_TAP_MS;
+  lastPress = {name, at: now};
+  if (!repeated) {
+    openScreen(name);
+  }
+  return !repeated;
+}
+
 export const currentScreen = (): Screen => current;
 
 export function onScreenChange(listener: () => void): () => void {

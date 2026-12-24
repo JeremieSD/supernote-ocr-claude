@@ -1,6 +1,31 @@
-import {elementBounds} from '../src/notebook';
+import {PluginManager} from 'sn-plugin-lib';
+import {elementBounds, requireInternet} from '../src/notebook';
 
-jest.mock('sn-plugin-lib', () => ({}));
+jest.mock('sn-plugin-lib', () => ({
+  PluginManager: {hasPermission: jest.fn(), requestPermission: jest.fn()},
+}));
+
+const has = jest.mocked(PluginManager.hasPermission);
+const request = jest.mocked(PluginManager.requestPermission);
+
+test.each([1, 2])('does not ask again for permission %i', async granted => {
+  request.mockClear();
+  has.mockResolvedValue(granted);
+  await requireInternet();
+  expect(request).not.toHaveBeenCalled();
+});
+
+test('asks for a missing permission and accepts only a yes', async () => {
+  has.mockResolvedValue(0);
+  for (const yes of [1, 2]) {
+    request.mockResolvedValue(yes);
+    await requireInternet();
+  }
+  for (const no of [0, -1]) {
+    request.mockResolvedValue(no);
+    await expect(requireInternet()).rejects.toThrow('Permission needed');
+  }
+});
 
 test.each([
   ['text box', {textBox: {textRect: {left: 1, top: 2, right: 3, bottom: 4}}}],
