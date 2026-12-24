@@ -51,7 +51,8 @@ installs as a normal `.snplg` plugin. No rooting, no sideloading, no cloud servi
 2. Copy it to the `MyStyle` folder of the Supernote (USB, or any way you normally move files).
 3. On the device: **Settings → Apps → Plugins → Add Plugin**, pick the file, install.
 4. Open a notebook or document and tap the new **Obsidian** button in the toolbar.
-5. Allow file access when asked. Choose *Always allow* so you are not asked every time.
+5. Allow file access when asked. Choose *Always allow*; with *Allow this time only* the plugin has to ask again
+   every time it is opened.
 
 You need a Supernote whose system software has *Plugins* under Settings → Apps and supports plugin permissions
 (reported by the community to have arrived with Chauvet 3.29.44).
@@ -82,6 +83,11 @@ Then, in the plugin: **Settings → Where the vault lives → WebDAV**
 - Both devices must be on the same network, and rclone must be running while you sync.
 - Plain `http://` is fine on your home network. For anything reachable from the internet use `https://`
   (the plugin warns you otherwise).
+- Whether the Supernote allows plain `http://` at all is one of the things that could not be tested. If it does
+  not, *Test the connection* says so in those words. Use GitHub (Option B) then, or a server with `https://`
+  and a certificate from a public authority; a self-signed certificate is normally not accepted.
+- Enter the address the server really answers at. If it redirects (to `https://`, or to another path), the
+  plugin refuses to send changes through the redirect and shows the address to enter instead.
 
 A NAS or Nextcloud works the same way; point the address at the vault folder, for example
 `https://cloud.example.com/remote.php/dav/files/<user>/Vault/`.
@@ -198,8 +204,13 @@ The plugin talks only to the server you configure. There is no analytics and no 
   *Only these folders* to sync a part of the vault.
 - The reader shows Markdown, not Obsidian plugins: Dataview queries appear as code, embedded notes as links,
   and Canvas or Excalidraw files cannot be opened.
-- After a system update or a device restore the stored password or token may be gone; import the settings file
-  again.
+- After a system update, a device restore or possibly an update of the plugin itself, the stored password or
+  token may be gone; enter it or import the settings file again.
+- **File names.** `#`, `%`, spaces and accents in names are fine. Names with characters Android storage does not
+  accept (`: ? * " < > | \`) may be refused by the device; such a file is reported as an error and left out,
+  the rest of the sync goes on.
+- **Handwriting recognition may need activating.** The first use of the device's recognition can require Wi-Fi.
+  Until then pages are exported as pictures only and the export says why; export the notebook again afterwards.
 
 If something misbehaves: **Settings → Maintenance → Show the log** (also in `MyStyle/ObsidianBridge/log.txt`).
 Passwords and tokens are never written to the log.
