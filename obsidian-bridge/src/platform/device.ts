@@ -73,6 +73,10 @@ export class SupernoteDevice implements Device {
   fileUri(path: string): string {
     return 'file://' + path.split('/').map(encodeURIComponent).join('/');
   }
+
+  async checkStorage(): Promise<string> {
+    return (await this.fs.selfCheck(this.paths.tempDir)).note;
+  }
 }
 
 export async function createSupernoteDevice(): Promise<Device> {

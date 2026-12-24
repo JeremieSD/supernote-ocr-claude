@@ -55,6 +55,11 @@ export interface Device {
   closeView(): void;
   /** Address an image file can be displayed from. */
   fileUri(path: string): string;
+  /**
+   * Checks, once file access is granted, that the storage treats file names
+   * as expected. Resolves a sentence for the log, or '' when all is well.
+   */
+  checkStorage?(): Promise<string>;
   /** Lets tests and the preview supply the vault's remote copy directly. */
   createRemote?(settings: Settings, secrets: Secrets): RemoteStore | null;
 }
