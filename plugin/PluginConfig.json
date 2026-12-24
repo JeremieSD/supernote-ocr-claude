@@ -1,0 +1,20 @@
+{
+  "name": {
+    "en": "Ask Claude"
+  },
+  "desc": {
+    "en": "Lasso a handwritten question and get the answer on the page."
+  },
+  "author": "JeremieSD",
+  "iconPath": "assets/icon.png",
+  "versionName": "0.1.0",
+  "versionCode": "1",
+  "pluginID": "askclaude7m2q9xk",
+  "pluginKey": "askclaude",
+  "jsMainPath": "index",
+  "uses-permissions": [
+    "plugin.permission.INTERNET",
+    "plugin.permission.FILE:READ",
+    "plugin.permission.FILE:WRITE"
+  ]
+}
