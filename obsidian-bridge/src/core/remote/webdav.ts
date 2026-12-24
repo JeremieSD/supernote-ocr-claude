@@ -18,7 +18,17 @@ import {
   type RemoteListOptions,
   type RemoteStore,
 } from '../sync/types';
-import {basicAuth, httpError, parseUrl, safeDecode, type HttpClient, type HttpResponse} from './http';
+import {
+  basicAuth,
+  escapePath,
+  httpError,
+  parseUrl,
+  redirectedTo,
+  safeDecode,
+  type HttpClient,
+  type HttpRequest,
+  type HttpResponse,
+} from './http';
 import {child, children, findFirst, parseXml, type XmlNode} from './xml';
 
 export interface WebDavConfig {
@@ -158,12 +168,12 @@ export class WebDavRemote implements RemoteStore {
     if (!parsed) {
       throw new SyncError('config', 'The WebDAV address must start with http:// or https://');
     }
-    const path = parsed.path.replace(/\/+$/, '');
+    const path = escapePath(parsed.path.replace(/\/+$/, ''));
     this.origin = parsed.origin;
     this.baseUrl = parsed.origin + path + '/';
     this.rootSegments = splitPath(path).map(safeDecode);
     this.id = 'webdav:' + this.baseUrl;
-    this.label = this.baseUrl.replace(/^https?:\/\//i, '');
+    this.label = this.baseUrl.replace(/^https?:\/\//i, '').replace(/^[^/@]*@/, '');
     this.headers = {};
     if (config.username.length > 0) {
       this.headers.Authorization = basicAuth(config.username, config.password);
@@ -176,6 +186,27 @@ export class WebDavRemote implements RemoteStore {
       return this.baseUrl;
     }
     return this.baseUrl + encoded + (isDir ? '/' : '');
+  }
+
+  /**
+   * Sends a request that changes something on the server. If the server
+   * redirected it, the answer is not trusted: on the way to the new address
+   * most clients (Android's among them) turn PUT, DELETE, MKCOL and MOVE
+   * into a plain GET, which "succeeds" without having changed anything.
+   */
+  private async change(request: HttpRequest): Promise<HttpResponse> {
+    const response = await this.http.request(request);
+    const moved = redirectedTo(request.url, response.url);
+    if (moved !== null) {
+      throw new SyncError(
+        'config',
+        SERVICE +
+          ' redirects to ' +
+          moved +
+          '. Nothing was changed. Enter the address it redirects to in the settings.',
+      );
+    }
+    return response;
   }
 
   private async propfind(rel: string, depth: '0' | '1', isDir: boolean): Promise<HttpResponse> {
@@ -195,8 +226,17 @@ export class WebDavRemote implements RemoteStore {
 
   async check(): Promise<RemoteCheck> {
     try {
+      const url = this.urlFor('', true);
       const response = await this.propfind('', '0', true);
       if (response.status === 207) {
+        // Reading follows a redirect, but writing does not survive one.
+        const moved = redirectedTo(url, response.url);
+        if (moved !== null) {
+          return {
+            ok: false,
+            message: 'The server redirects this address to ' + moved + '. Enter that address instead.',
+          };
+        }
         return {ok: true, message: 'Connected to ' + this.label};
       }
       if (response.status === 401 || response.status === 403) {
@@ -331,7 +371,7 @@ export class WebDavRemote implements RemoteStore {
       if (this.knownDirs.has(current)) {
         continue;
       }
-      const response = await this.http.request({
+      const response = await this.change({
         method: 'MKCOL',
         url: this.urlFor(current, true),
         headers: this.headers,
@@ -394,7 +434,7 @@ export class WebDavRemote implements RemoteStore {
       // Understood by Nextcloud, ownCloud and rclone; ignored elsewhere.
       headers['X-OC-Mtime'] = String(Math.floor(info.mtimeMs / 1000));
     }
-    const response = await this.http.request({
+    const response = await this.change({
       method: 'PUT',
       url: this.urlFor(path),
       headers,
@@ -424,7 +464,7 @@ export class WebDavRemote implements RemoteStore {
       await this.moveToTrash(file.path);
       return;
     }
-    const response = await this.http.request({
+    const response = await this.change({
       method: 'DELETE',
       url: this.urlFor(file.path),
       headers: this.headers,
@@ -438,7 +478,7 @@ export class WebDavRemote implements RemoteStore {
   private async moveToTrash(path: string): Promise<void> {
     const move = async (target: string, overwrite: boolean): Promise<number> => {
       await this.ensureDir(dirname(target));
-      const response = await this.http.request({
+      const response = await this.change({
         method: 'MOVE',
         url: this.urlFor(path),
         headers: {

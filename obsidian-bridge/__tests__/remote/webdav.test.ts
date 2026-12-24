@@ -6,7 +6,15 @@ import * as path from 'path';
 import {base64FromText, textFromBase64} from '../../src/core/bytes';
 import {DEFAULT_FILTERS, PathFilter} from '../../src/core/filters';
 import {VaultLocalStore} from '../../src/core/fs';
-import {basicAuth, parseUrl} from '../../src/core/remote/http';
+import {
+  basicAuth,
+  escapePath,
+  parseUrl,
+  redirectedTo,
+  type HttpClient,
+  type HttpRequest,
+  type HttpResponse,
+} from '../../src/core/remote/http';
 import {WebDavRemote, parseHttpDate} from '../../src/core/remote/webdav';
 import {child, decodeEntities, findFirst, parseXml} from '../../src/core/remote/xml';
 import {runSync} from '../../src/core/sync/engine';
@@ -56,19 +64,78 @@ describe('http helpers', () => {
     expect(parseUrl('https://host:8443/a/b?x=1#f')).toEqual({origin: 'https://host:8443', path: '/a/b'});
     expect(parseUrl('http://192.168.1.5')).toEqual({origin: 'http://192.168.1.5', path: '/'});
     expect(parseUrl('ftp://x')).toBeNull();
+    // As people type it, and as some servers answer it.
+    expect(parseUrl('  http://nas:8080/My Vault/Notes  ')).toEqual({
+      origin: 'http://nas:8080',
+      path: '/My Vault/Notes',
+    });
+    expect(escapePath('/My Vault/Übung/100%/a%20b/"x"')).toBe('/My%20Vault/%C3%9Cbung/100%25/a%20b/%22x%22');
+    expect(escapePath('/plain/path-1_2.3~4/')).toBe('/plain/path-1_2.3~4/');
+    expect(escapePath('/日本語 ノート/😀')).toBe(
+      '/' + encodeURIComponent('日本語 ノート') + '/' + encodeURIComponent('😀'),
+    );
     expect(basicAuth('jérémie', 'pässword')).toBe(
       'Basic ' + Buffer.from('jérémie:pässword', 'utf8').toString('base64'),
     );
   });
+
+  it('tells a redirect from another spelling of the same address', () => {
+    const sent = 'http://NAS.local:80/My Vault/Notes/Idea%20%231%20100%25.md';
+    // What an HTTP client reports back for the same address.
+    expect(redirectedTo(sent, 'http://nas.local/My%20Vault/Notes/Idea%20%231%20100%25.md')).toBeNull();
+    expect(redirectedTo('https://cloud.example.com:443/dav/', 'https://cloud.example.com/dav/')).toBeNull();
+    expect(redirectedTo('http://me:pw@host/dav/a.md', 'http://host/dav/a.md')).toBeNull();
+    expect(redirectedTo('http://host/dav/%C3%BCber.md', 'http://host/dav/%c3%bcber.md')).toBeNull();
+    // Names that clients rewrite in their own way are compared by path only.
+    expect(redirectedTo('http://bücher.example/dav/a.md', 'http://xn--bcher-kva.example/dav/a.md')).toBeNull();
+    expect(redirectedTo('http://[FE80::1]:8080/dav/a.md', 'http://[fe80::1]:8080/dav/a.md')).toBeNull();
+    expect(redirectedTo('http://host', 'http://host/')).toBeNull();
+    expect(redirectedTo('http://host/dav/a%7Eb%28c%29%2B.md', 'http://host/dav/a~b(c)+.md')).toBeNull();
+    // A client that does not say where the answer came from.
+    expect(redirectedTo(sent, undefined)).toBeNull();
+    expect(redirectedTo(sent, '')).toBeNull();
+
+    expect(redirectedTo('http://host/dav/a.md', 'https://host/dav/a.md')).toBe('https://host/dav/a.md');
+    expect(redirectedTo('http://host/dav', 'http://host/dav/')).toBe('http://host/dav/');
+    expect(redirectedTo('http://host/webdav/a.md', 'http://host/remote.php/dav/files/me/a.md?x=1')).toBe(
+      'http://host/remote.php/dav/files/me/a.md',
+    );
+    expect(redirectedTo('http://host:8080/a.md', 'http://host:9090/a.md')).toBe('http://host:9090/a.md');
+    expect(redirectedTo('http://host/a.md', 'http://me:pw@other/a.md')).toBe('http://other/a.md');
+  });
 });
 
-const VARIANTS: Array<[string, Partial<DavServerOptions>]> = [
+/**
+ * An HTTP client that deals with redirects the way Android's does (OkHttp,
+ * which React Native uses): it follows them without telling, and on the way
+ * turns every method except GET and PROPFIND into a GET without a body.
+ */
+class RedirectFollowingClient implements HttpClient {
+  private readonly inner = new NodeHttpClient();
+
+  constructor(private readonly from: string, private readonly to: string) {}
+
+  async request(request: HttpRequest): Promise<HttpResponse> {
+    if (!request.url.startsWith(this.from)) {
+      return this.inner.request(request);
+    }
+    const url = this.to + request.url.slice(this.from.length);
+    const keeps = request.method === 'GET' || request.method === 'PROPFIND';
+    const followed: HttpRequest = keeps
+      ? {...request, url}
+      : {method: 'GET', url, headers: request.headers, responseType: request.responseType};
+    return {...(await this.inner.request(followed)), url};
+  }
+}
+
+const VARIANTS: Array<[string, Partial<DavServerOptions> & {typed?: boolean}]> = [
   ['a plain server', {}],
   ['a server with a password', {username: 'me', password: 'sécret pass'}],
   ['a server that answers absolute addresses in lower-case tags', {absoluteHrefs: true, nsPrefix: 'd'}],
   ['a server without ETags', {noEtags: true}],
   ['a server that reports a different internal path', {hrefPrefix: '/internal/files/me/Vault'}],
   ['a vault in a folder with spaces', {mount: '/remote.php/dav/files/me/My Vault'}],
+  ['an address typed with spaces and accents as they are', {mount: '/dav/My Vault/Übung 100%', typed: true}],
 ];
 
 describe.each(VARIANTS)('WebDavRemote against %s', (_name, variant) => {
@@ -79,13 +146,18 @@ describe.each(VARIANTS)('WebDavRemote against %s', (_name, variant) => {
 
   beforeEach(async () => {
     root = tempDir('dav-root-');
-    server = new DavServer({root, ...variant});
+    const {typed, ...options} = variant;
+    server = new DavServer({root, ...options});
     await server.start();
     http = new NodeHttpClient();
-    const url = server.url
-      .split('/')
-      .map((part, i) => (i < 3 ? part : encodeURIComponent(part)))
-      .join('/');
+    // Usually the address is written with its escapes; "typed" leaves it as a
+    // person would enter it on the device.
+    const url = typed
+      ? server.url
+      : server.url
+          .split('/')
+          .map((part, i) => (i < 3 ? part : encodeURIComponent(part)))
+          .join('/');
     remote = new WebDavRemote(http, {
       url,
       username: variant.username ?? '',
@@ -253,6 +325,49 @@ describe('WebDavRemote errors', () => {
       password: over.password ?? 'right',
       trash: over.trash ?? true,
     });
+
+  it('refuses to write through a redirect, and says which address to use', async () => {
+    fs.writeFileSync(path.join(root, 'Note.md'), 'original');
+    // The address in the settings is an old one that the server redirects.
+    const old = server.url.replace(/\/$/, '') + '-old/';
+    const remote = new WebDavRemote(new RedirectFollowingClient(old, server.url), {
+      url: old,
+      username: 'me',
+      password: 'right',
+      trash: false,
+    });
+
+    // Reading works through the redirect, so the connection test has to say it.
+    expect(await remote.check()).toEqual({
+      ok: false,
+      message: 'The server redirects this address to ' + server.url + '. Enter that address instead.',
+    });
+    const [listed] = await remote.list();
+    expect(listed.path).toBe('Note.md');
+    expect(textFromBase64(await remote.download(listed))).toBe('original');
+
+    // Writing would have been turned into reading: nothing may be reported as done.
+    await expect(remote.upload('Note.md', base64FromText('rewritten'), {previous: listed})).rejects.toMatchObject({
+      code: 'config',
+      fatal: true,
+      message: expect.stringContaining('redirects to ' + server.url + 'Note.md'),
+    });
+    await expect(remote.upload('New/Idea.md', base64FromText('new'), {})).rejects.toMatchObject({code: 'config'});
+    await expect(remote.remove(listed)).rejects.toMatchObject({code: 'config'});
+    expect(fs.readFileSync(path.join(root, 'Note.md'), 'utf8')).toBe('original');
+    expect(fs.readdirSync(root)).toEqual(['Note.md']);
+
+    // With the address the server redirects to, everything works.
+    const direct = new WebDavRemote(new RedirectFollowingClient(old, server.url), {
+      url: server.url,
+      username: 'me',
+      password: 'right',
+      trash: false,
+    });
+    expect((await direct.check()).ok).toBe(true);
+    await direct.upload('Note.md', base64FromText('rewritten'), {previous: (await direct.list())[0]});
+    expect(fs.readFileSync(path.join(root, 'Note.md'), 'utf8')).toBe('rewritten');
+  });
 
   it('explains a wrong password', async () => {
     const remote = make({password: 'wrong'});
