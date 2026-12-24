@@ -1,0 +1,102 @@
+name: Obsidian Bridge plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "obsidian-bridge/**"
+      - ".github/workflows/obsidian-bridge.yml"
+  pull_request:
+    paths:
+      - "obsidian-bridge/**"
+      - ".github/workflows/obsidian-bridge.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obsidian-bridge-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: obsidian-bridge
+
+jobs:
+  test:
+    name: Typecheck, lint and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: obsidian-bridge/package-lock.json
+
+      # The WebDAV tests also run against a real server (rclone serve webdav),
+      # the setup the README recommends. Without rclone they are skipped.
+      - name: Install rclone
+        run: sudo apt-get update && sudo apt-get install -y rclone
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+  package:
+    name: Build the .snplg package
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to update the rolling release (pushes to main only)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: obsidian-bridge/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - run: npm ci
+
+      # Bundles the JavaScript, builds the native part (react-native-fs) and
+      # then checks that the package really contains both.
+      - name: Build and check the package
+        run: npm run build:plugin
+
+      - name: Upload the plugin package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ObsidianBridge-snplg
+          path: obsidian-bridge/build/outputs/ObsidianBridge.snplg
+          if-no-files-found: error
+
+      # Like the app's sideload release: a rolling prerelease, so the package
+      # can be downloaded without a GitHub login. Only for what is on main.
+      - name: Update the rolling release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: obsidian-bridge-latest
+          name: Obsidian Bridge plugin (latest)
+          prerelease: true
+          make_latest: false
+          body: |
+            Rolling build of the Obsidian Bridge plugin for Supernote.
+            Always the most recent green build of `main`.
+
+            - Commit: `${{ github.sha }}`
+
+            Download **ObsidianBridge.snplg** below, copy it to the `MyStyle`
+            folder of the Supernote, then Settings → Apps → Plugins → Add
+            Plugin. See `obsidian-bridge/README.md` for setup.
+          files: obsidian-bridge/build/outputs/ObsidianBridge.snplg

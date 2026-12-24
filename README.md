@@ -37,6 +37,15 @@ The device needs Wi-Fi while asking questions; your notes are sent to the
 Anthropic API for the model to read (see their
 [data usage policies](https://www.anthropic.com/legal/privacy)).
 
+## Also here: Obsidian Bridge (Supernote plugin)
+
+[`obsidian-bridge/`](obsidian-bridge/README.md) is a separate project in this
+repository: a plugin for the Supernote's own plugin system (not an Android
+app) that syncs an Obsidian vault with the device in both directions. Read
+your vault on e-ink, capture lassoed handwriting into your inbox, and turn
+notebooks into Obsidian notes. It has its own build, tests and CI; see its
+[README](obsidian-bridge/README.md).
+
 ## Project layout
 
 | Module | What it is | Where it runs |
@@ -45,6 +54,7 @@ Anthropic API for the model to read (see their
 | `claudekit/` | Minimal Anthropic Messages API client (SSE streaming, vision, prompt caching, refusal fallbacks) | pure JVM — tested on any machine |
 | `app/` | The Android app (file browser, ask screen, settings) | Supernote Manta (Android 11), min SDK 26 |
 | `tools/make_golden.py` | Golden-data generator: synthesizes `.note` files and renders them with supernotelib | dev machine |
+| `obsidian-bridge/` | The Obsidian Bridge plugin (React Native, Supernote plugin SDK) | Supernote plugin host |
 
 ### Correctness of the .note port
 
