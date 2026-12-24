@@ -29,7 +29,7 @@ class Prefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_ANTHROPIC_MODEL, value).apply()
 
     var openRouterModelId: String
-        get() = prefs.getString(KEY_OPENROUTER_MODEL, null) ?: Models.DEFAULT_OPENROUTER.id
+        get() = Models.resolveOpenRouterId(prefs.getString(KEY_OPENROUTER_MODEL, null))
         set(value) = prefs.edit().putString(KEY_OPENROUTER_MODEL, value.trim()).apply()
 
     var maxPages: Int
