@@ -1,8 +1,11 @@
 import React, {useState} from 'react';
 import {Button, Gap, Notice, Screen, T} from '../kit';
 
-/** Shown when the plugin may not use the device's storage yet. */
-export function Permissions(props: {onAllow: () => Promise<boolean>; onClose: () => void}) {
+/**
+ * Shown when the plugin may not use the device's storage: the first time, and
+ * (`again`) when access that was given for one time only has ended.
+ */
+export function Permissions(props: {onAllow: () => Promise<boolean>; onClose: () => void; again?: boolean}) {
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState(false);
   const ask = async () => {
@@ -19,13 +22,20 @@ export function Permissions(props: {onAllow: () => Promise<boolean>; onClose: ()
   return (
     <Screen title="Obsidian Bridge" right={<Button label="Close" compact onPress={props.onClose} />}>
       <T bold style={{fontSize: 22}}>
-        Allow access to your files
+        {props.again ? 'Allow access to your files again' : 'Allow access to your files'}
       </T>
       <Gap size={1} />
-      <T>
-        This plugin keeps a copy of your Obsidian vault in the Document folder and reads your notebooks to turn them
-        into notes. For that it needs to read, write and delete files on this Supernote.
-      </T>
+      {props.again ? (
+        <T>
+          File access was allowed for one time only, and that ended when the plugin was closed. Nothing is lost: allow
+          it again and you are back where you were.
+        </T>
+      ) : (
+        <T>
+          This plugin keeps a copy of your Obsidian vault in the Document folder and reads your notebooks to turn them
+          into notes. For that it needs to read, write and delete files on this Supernote.
+        </T>
+      )}
       <Gap size={1} />
       <T>The device asks three times (read, write, delete). Choose "Always allow" and you will not be asked again.</T>
       <Gap />

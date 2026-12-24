@@ -77,11 +77,20 @@ export class FakeDevice implements Device {
   }
 
   async lassoText(): Promise<string> {
+    this.mustReadFiles('Reading the selection');
     return this.lasso;
   }
 
   async selectedText(): Promise<string> {
+    this.mustReadFiles('Reading the selected text');
     return this.selection;
+  }
+
+  /** Like the device: what is selected in a notebook cannot be read without file access. */
+  private mustReadFiles(what: string): void {
+    if (!this.granted.files) {
+      throw new SyncError('permission', what + ' was not allowed. Allow file access for this plugin and try again.');
+    }
   }
 
   async saveCurrentNote(): Promise<void> {

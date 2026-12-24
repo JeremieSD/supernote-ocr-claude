@@ -45,9 +45,23 @@ export const subscribe: EntrySource = listener => {
   };
 };
 
+let lastPress: {id: unknown; at: number} | null = null;
+
+/**
+ * True when this press of a button is the same tap as the one before. The
+ * device may report one tap more than once (it tells presses apart in ways
+ * it does not document), and a tap must open the plugin once.
+ */
+export function samePress(id: unknown, nowMs: number): boolean {
+  const before = lastPress;
+  lastPress = {id, at: nowMs};
+  return before !== null && before.id === id && nowMs - before.at >= 0 && nowMs - before.at < 700;
+}
+
 /** For tests. */
 export function resetEntries(): void {
   pending = null;
+  lastPress = null;
   listeners.clear();
 }
 

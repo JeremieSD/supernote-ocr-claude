@@ -10,6 +10,18 @@ import {defaultSettings, serialiseSecrets, serialiseSettings} from '../../src/co
 import {FakeDevice} from '../../src/dev/fakeDevice';
 import {Root} from '../../src/ui/Root';
 
+// The device's back button. (React Native's own stand-in for tests ignores it.)
+jest.mock('react-native/Libraries/Utilities/BackHandler', () => ({
+  __esModule: true,
+  default: jest.requireActual('react-native/Libraries/Utilities/__mocks__/BackHandler'),
+}));
+
+const backHandler = (
+  jest.requireMock('react-native/Libraries/Utilities/BackHandler') as {
+    default: {mockPressBack(): void; exitApp: jest.Mock};
+  }
+).default;
+
 const VAULT = '/storage/emulated/0/Document/Obsidian';
 const NOTE = '/storage/emulated/0/Note/Meeting.note';
 
@@ -142,6 +154,104 @@ describe('the app', () => {
     await app.press('Allow file access');
     expect(device.requests).toEqual(['files', 'files']);
     expect(app.text()).toContain('One step to go');
+  });
+
+  it('asks again when file access that was given for one time only has ended', async () => {
+    const device = configuredDevice();
+    await app.start(device);
+    await app.press('Sync now');
+    await app.press('Done');
+    await app.press('Settings');
+    expect(app.text()).toContain('Where the vault lives');
+
+    // The plugin was closed, which ended "allow this time only". Now it is opened again.
+    device.granted.files = false;
+    device.grantOnRequest = false;
+    await act(async () => {
+      announce({kind: 'resume'});
+    });
+    await app.settle();
+    expect(app.text()).toContain('Allow access to your files again');
+    expect(app.text()).toContain('allowed for one time only');
+    expect(app.text()).not.toContain('Where the vault lives');
+
+    // The back button does not leaf through the screens underneath; it is left to the device.
+    backHandler.exitApp.mockClear();
+    await act(async () => {
+      backHandler.mockPressBack();
+    });
+    await app.settle();
+    expect(backHandler.exitApp).toHaveBeenCalledTimes(1);
+
+    await app.press('Allow file access');
+    expect(app.text()).toContain('Access was not given');
+
+    device.grantOnRequest = true;
+    await app.press('Allow file access');
+    expect(device.requests).toEqual(['files', 'files']);
+    // Back where the user was, with everything still there.
+    expect(app.text()).toContain('Where the vault lives');
+    // Now the back button works on the screens again.
+    await act(async () => {
+      backHandler.mockPressBack();
+    });
+    await app.settle();
+    expect(backHandler.exitApp).toHaveBeenCalledTimes(1);
+    expect(app.text()).toContain('Browse the vault');
+  });
+
+  it('reads the lasso selection once file access is back', async () => {
+    const device = configuredDevice();
+    device.open = {path: NOTE, page: 0};
+    await app.start(device);
+
+    device.granted.files = false;
+    device.lasso = 'Order compost';
+    // At the press of the button the selection cannot be read yet.
+    await act(async () => {
+      const text = device.lassoText();
+      text.catch(() => undefined);
+      announce({kind: 'capture', from: 'lasso', text});
+      announce({kind: 'resume'});
+    });
+    await app.settle();
+    expect(app.text()).toContain('Allow access to your files again');
+
+    await app.press('Allow file access');
+    expect(app.text()).toContain('Quick capture');
+    expect(app.text()).not.toContain('could not be read');
+    await app.press('Add to the vault');
+    expect(device.fs.text(VAULT + '/Inbox.md')).toContain('Order compost');
+  });
+
+  it('goes where the last button press asked once access is back, also when it was given elsewhere', async () => {
+    const device = configuredDevice();
+    await app.start(device);
+    device.granted.files = false;
+    await act(async () => {
+      announce({kind: 'home'});
+      announce({kind: 'resume'});
+    });
+    await app.settle();
+    expect(app.text()).toContain('Allow access to your files again');
+    await app.press('Close');
+    expect(device.closed).toBe(1);
+
+    await act(async () => {
+      announce({kind: 'settings'});
+      announce({kind: 'resume'});
+    });
+    await app.settle();
+    expect(app.text()).toContain('Allow access to your files again');
+
+    // Allowed in the device's own settings meanwhile: nothing to ask.
+    device.granted.files = true;
+    await act(async () => {
+      announce({kind: 'resume'});
+    });
+    await app.settle();
+    expect(device.requests).toEqual([]);
+    expect(app.text()).toContain('Where the vault lives');
   });
 
   it('is set up on the device and then syncs', async () => {

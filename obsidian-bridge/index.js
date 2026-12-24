@@ -8,7 +8,7 @@ import {AppRegistry, Image} from 'react-native';
 import {PluginManager} from 'sn-plugin-lib';
 import App from './App';
 import {name as appName} from './app.json';
-import {BUTTON_LASSO, BUTTON_SELECTION, BUTTON_TOOLBAR, announce} from './src/app/entry';
+import {BUTTON_LASSO, BUTTON_SELECTION, BUTTON_TOOLBAR, announce, samePress} from './src/app/entry';
 import {lassoText, selectedText} from './src/platform/supernote';
 
 AppRegistry.registerComponent(appName, () => App);
@@ -76,6 +76,9 @@ function early(read) {
 PluginManager.registerButtonListener({
   onButtonPress(event) {
     const id = event ? event.id : undefined;
+    if (samePress(id, Date.now())) {
+      return;
+    }
     if (id === BUTTON_LASSO) {
       // The lasso disappears when the plugin opens, so its content is read now.
       announce({kind: 'capture', from: 'lasso', text: early(lassoText)});

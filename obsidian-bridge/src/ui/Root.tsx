@@ -6,7 +6,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {BackHandler, View} from 'react-native';
 import type {Device} from '../app/device';
-import type {Entry, EntrySource} from '../app/entry';
+import type {Entry, EntryListener, EntrySource} from '../app/entry';
 import {Session} from '../app/session';
 import {errorMessage} from '../core/sync/types';
 import {AppContext, type App, type Nav, type Route} from './context';
@@ -104,12 +104,15 @@ class Catch extends React.Component<
 
 let nextKey = 1;
 
-function Shell(props: {device: Device; session: Session; entries?: EntrySource}) {
+function Shell(props: {device: Device; session: Session; entries?: EntrySource; covered?: boolean}) {
   const {device, session, entries} = props;
   const [stack, setStack] = useState<StackEntry[]>(() => [{key: nextKey++, route: {name: 'home'}}]);
   const [tick, setTick] = useState(0);
   const depth = useRef(1);
   depth.current = stack.length;
+  /** Another screen (the question about file access) is shown over this one. */
+  const covered = useRef(false);
+  covered.current = props.covered === true;
 
   const changed = useCallback(() => setTick(value => value + 1), []);
 
@@ -168,7 +171,7 @@ function Shell(props: {device: Device; session: Session; entries?: EntrySource})
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (depth.current > 1) {
+      if (depth.current > 1 && !covered.current) {
         nav.back();
         return true;
       }
@@ -185,7 +188,7 @@ function Shell(props: {device: Device; session: Session; entries?: EntrySource})
         {stack.map((entry, i) => (
           <View
             key={entry.key}
-            testID={i === stack.length - 1 ? 'screen' : undefined}
+            testID={i === stack.length - 1 && !props.covered ? 'screen' : undefined}
             style={i === stack.length - 1 ? styles.fill : {display: 'none'}}>
             <Catch
               onError={message => {
@@ -202,9 +205,83 @@ function Shell(props: {device: Device; session: Session; entries?: EntrySource})
   );
 }
 
+/** A new button press replaces one that is still waiting; "came to the front" only counts when nothing else waits. */
+function waitingAfter(waiting: Entry[], entry: Entry): Entry[] {
+  if (entry.kind === 'resume') {
+    return waiting.length > 0 ? waiting : [entry];
+  }
+  return [entry];
+}
+
 export function Root(props: {device: Device | Promise<Device>; entries?: EntrySource}) {
   const [boot, setBoot] = useState<Boot>({stage: 'starting'});
+  /** File access that was there before is gone and has to be asked for again. */
+  const [locked, setLocked] = useState(false);
   const alive = useRef(true);
+  const current = useRef(boot);
+  current.current = boot;
+  const lockedNow = useRef(locked);
+  lockedNow.current = locked;
+
+  // Whatever opens the plugin passes through here on its way to the screens,
+  // so that file access is looked at first, every time. Access given "for
+  // this time only" ends when the plugin is closed, while the app itself may
+  // live on in the background and be shown again later.
+  const screens = useRef(new Set<EntryListener>());
+  const waiting = useRef<Entry[]>([]);
+  const inTurn = useRef<Promise<void>>(Promise.resolve());
+
+  const handOver = useCallback(() => {
+    if (screens.current.size === 0 || lockedNow.current) {
+      return;
+    }
+    const entries = waiting.current;
+    waiting.current = [];
+    entries.forEach(entry => screens.current.forEach(listener => listener(entry)));
+  }, []);
+
+  /** What the screens subscribe to instead of the device's own announcements. */
+  const checkedEntries = useCallback<EntrySource>(
+    listener => {
+      screens.current.add(listener);
+      handOver();
+      return () => {
+        screens.current.delete(listener);
+      };
+    },
+    [handOver],
+  );
+
+  const source = props.entries;
+  useEffect(() => {
+    if (!source) {
+      return;
+    }
+    return source(entry => {
+      // One after the other, so entries reach the screens in the order they came.
+      const turn = inTurn.current.then(async () => {
+        waiting.current = waitingAfter(waiting.current, entry);
+        const now = current.current;
+        if (now.stage !== 'ready') {
+          return; // Handed over once the screens exist.
+        }
+        let allowed = true;
+        try {
+          allowed = await now.device.hasPermission('files');
+        } catch {
+          // A check that breaks must not lock anybody out.
+        }
+        if (!alive.current) {
+          return;
+        }
+        lockedNow.current = !allowed;
+        setLocked(!allowed);
+        handOver();
+      });
+      // A screen that trips over one entry must not hold up the ones after it.
+      inTurn.current = turn.catch(() => undefined);
+    });
+  }, [source, handOver]);
 
   const load = useCallback(async (device: Device) => {
     setBoot({stage: 'loading', device});
@@ -248,7 +325,36 @@ export function Root(props: {device: Device | Promise<Device>; entries?: EntrySo
   }, [start]);
 
   if (boot.stage === 'ready') {
-    return <Shell device={boot.device} session={boot.session} entries={props.entries} />;
+    const device = boot.device;
+    return (
+      <View style={styles.fill}>
+        <View style={locked ? {display: 'none'} : styles.fill}>
+          <Shell
+            device={device}
+            session={boot.session}
+            entries={props.entries ? checkedEntries : undefined}
+            covered={locked}
+          />
+        </View>
+        {locked ? (
+          <View testID="screen" style={styles.fill}>
+            <Permissions
+              again
+              onClose={() => device.closeView()}
+              onAllow={async () => {
+                const granted = await device.requestPermission('files');
+                if (granted && alive.current) {
+                  lockedNow.current = false;
+                  setLocked(false);
+                  handOver();
+                }
+                return granted;
+              }}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
   }
   if (boot.stage === 'permission') {
     const device = boot.device;

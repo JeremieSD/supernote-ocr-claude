@@ -98,10 +98,19 @@ function namesFor(kind: PermissionKind): string[] {
   return kind === 'files' ? FILE_PERMISSIONS : [INTERNET_PERMISSION];
 }
 
+/**
+ * The device answers 0 (not allowed), 1 (allowed this time only) or 2
+ * (always allowed), both when asked what holds and when the user has chosen;
+ * -1 means the user closed the question without choosing.
+ */
+function allowed(answer: unknown): boolean {
+  return answer === 1 || answer === 2 || answer === true;
+}
+
 export async function hasPermission(kind: PermissionKind): Promise<boolean> {
   for (const name of namesFor(kind)) {
     try {
-      if ((await PluginManager.hasPermission(name)) !== 1) {
+      if (!allowed(await PluginManager.hasPermission(name))) {
         return false;
       }
     } catch {
@@ -118,12 +127,10 @@ export async function requestPermission(kind: PermissionKind): Promise<boolean> 
       : 'Obsidian Bridge needs the network to sync your vault.';
   for (const name of namesFor(kind)) {
     try {
-      if ((await PluginManager.hasPermission(name)) === 1) {
+      if (allowed(await PluginManager.hasPermission(name))) {
         continue;
       }
-      const answer = await PluginManager.requestPermission(name, why);
-      // 1 = this time only, 2 = always.
-      if (answer !== 1 && answer !== 2) {
+      if (!allowed(await PluginManager.requestPermission(name, why))) {
         return false;
       }
     } catch {
@@ -158,20 +165,14 @@ export async function currentFile(): Promise<OpenFile | null> {
 
 async function currentPageSize(): Promise<PageSize | null> {
   const file = await currentFile();
-  if (file) {
-    try {
-      const size = await call<PageSize>('Reading the page size', PluginFileAPI.getPageSize(file.path, file.page));
-      if (size && size.width > 0 && size.height > 0) {
-        return size;
-      }
-    } catch {
-      // Fall through to the size of the page as displayed.
-    }
+  if (!file) {
+    return null;
   }
   try {
-    const size = await call<PageSize>('Reading the page size', PluginCommAPI.getPageDisplaySize());
+    const size = await call<PageSize>('Reading the page size', PluginFileAPI.getPageSize(file.path, file.page));
     return size && size.width > 0 && size.height > 0 ? size : null;
   } catch {
+    // Without a size the handwriting cannot be recognised; typed text still can be read.
     return null;
   }
 }
@@ -227,7 +228,10 @@ export async function selectedText(): Promise<string> {
 }
 
 export async function saveCurrentNote(): Promise<void> {
-  await call<boolean>('Saving the notebook', PluginNoteAPI.saveCurrentNote());
+  // The call can succeed and still answer "not saved".
+  if ((await call<boolean>('Saving the notebook', PluginNoteAPI.saveCurrentNote())) !== true) {
+    throw new SyncError('storage', 'The notebook could not be saved');
+  }
 }
 
 export async function openNatively(path: string): Promise<boolean> {
@@ -286,10 +290,10 @@ export class SupernoteNotes implements NoteSource {
         await call<string>('Recognising the handwriting', PluginCommAPI.recognizeElements(usable, size)),
       );
       return {text, titles: await this.titles(notePath, page, elements, size)};
-    } catch {
-      // A page without text is still exported as an image.
-      return null;
     } finally {
+      // A failure is passed on: the export keeps the page as a picture and
+      // tells the user why its handwriting could not be read (the first use
+      // of the recognition needs Wi-Fi to activate it, for one).
       release(elements);
     }
   }
