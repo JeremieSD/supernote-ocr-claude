@@ -4,10 +4,20 @@ import {defaultModel, type Provider} from './models';
 
 type ProviderSettings = {hasKey: boolean; model: string | null};
 
-export type Settings = {provider: Provider} & Record<
-  Provider,
-  ProviderSettings
->;
+/** Where answers are also kept: nowhere, in a note each, or in the daily note. */
+export type ObsidianMode = 'OFF' | 'NOTE' | 'DAILY';
+
+export type ObsidianSettings = {
+  mode: ObsidianMode;
+  /** The vault's folder on the shared storage, such as Document/Obsidian. */
+  vault: string;
+  dailyFolder: string;
+};
+
+export type Settings = {
+  provider: Provider;
+  obsidian: ObsidianSettings;
+} & Record<Provider, ProviderSettings>;
 
 export type Answer = {
   text: string;
@@ -15,7 +25,26 @@ export type Answer = {
   refusal: string | null;
 };
 
-type SettingsChanges = {provider?: Provider; model?: string; key?: string};
+type SettingsChanges = {
+  provider?: Provider;
+  model?: string;
+  key?: string;
+  obsidianMode?: ObsidianMode;
+  vault?: string;
+  dailyFolder?: string;
+};
+
+export type VaultEntry = {
+  vault: string;
+  /** Paths in the vault. */
+  note: string;
+  picture: string;
+  text: string;
+  /** Add to the note instead of creating a new one. */
+  append: boolean;
+  /** The picture of the selection. */
+  imagePath: string;
+};
 
 /** Implemented in android/.../AskClaudeModule.kt. */
 type AskClaudeModule = {
@@ -23,9 +52,17 @@ type AskClaudeModule = {
   saveSettings(dir: string, changes: SettingsChanges): Promise<Settings>;
   importKeys(dir: string): Promise<Settings & {imported: Provider[]}>;
   testKey(dir: string, fallbackModel: string): Promise<string | null>;
-  ask(dir: string, image: string, fallbackModel: string): Promise<Answer>;
+  ask(
+    dir: string,
+    image: string,
+    fallbackModel: string,
+    withQuestion: boolean,
+  ): Promise<Answer>;
   cancel(): void;
-  measureText(text: string, fontSize: number, width: number): Promise<number>;
+  countLines(text: string, fontSize: number, width: number): Promise<number>;
+  findVaults(): Promise<string[]>;
+  saveToVault(entry: VaultEntry): Promise<string>;
+  lockPen(locked: boolean): void;
 };
 
 function native(): AskClaudeModule {
@@ -56,10 +93,28 @@ export const importKeys = async () => native().importKeys(await pluginDir());
 export const testKey = async (provider: Provider) =>
   native().testKey(await pluginDir(), defaultModel(provider));
 
-export const askModel = async (image: string, provider: Provider) =>
-  native().ask(await pluginDir(), image, defaultModel(provider));
+export const askModel = async (
+  image: string,
+  provider: Provider,
+  withQuestion: boolean,
+) =>
+  native().ask(await pluginDir(), image, defaultModel(provider), withQuestion);
 
 export const cancelRequest = () => native().cancel();
 
-export const measureText = (text: string, fontSize: number, width: number) =>
-  native().measureText(text, fontSize, width);
+export const countLines = (text: string, fontSize: number, width: number) =>
+  native().countLines(text, fontSize, width);
+
+export const findVaults = async () => native().findVaults();
+
+export const saveToVault = async (entry: VaultEntry) =>
+  native().saveToVault(entry);
+
+/** Keeps the pen off the notebook while a plugin screen covers it. */
+export function lockPen(locked: boolean): void {
+  try {
+    native().lockPen(locked);
+  } catch {
+    // Without the native module the plugin says so on its screen.
+  }
+}

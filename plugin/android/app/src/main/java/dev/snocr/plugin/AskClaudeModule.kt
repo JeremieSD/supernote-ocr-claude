@@ -41,6 +41,7 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
 
     override fun invalidate() {
         conversation?.cancel()
+        PenLock.set(locked = false)
         settingsThread.shutdown()
         requestThread.shutdown()
         super.invalidate()
@@ -48,7 +49,7 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
 
     @ReactMethod
     fun loadSettings(directory: String, promise: Promise) = settingsThread.run(promise) {
-        describe(PluginSettings(File(directory)))
+        describe(settingsIn(directory))
     }
 
     /** Changes only the fields that are present; an empty key removes the key. */
@@ -57,11 +58,20 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
         val chosen = changes.getString("provider")
         val model = changes.getString("model")
         val key = changes.getString("key")
+        val obsidianMode = changes.getString("obsidianMode")
+        val vault = changes.getString("vault")
+        val dailyFolder = changes.getString("dailyFolder")
         settingsThread.run(promise) {
-            val settings = PluginSettings(File(directory))
+            val settings = settingsIn(directory)
             if (chosen != null) settings.provider = AiProvider.valueOf(chosen)
             if (model != null) settings.setModel(settings.provider, model)
             if (key != null) settings.setKey(settings.provider, key)
+            if (obsidianMode != null) settings.obsidianMode = obsidianMode
+            if (vault != null) {
+                if (vault.isNotBlank()) Vault(storage(), vault) // checks the path
+                settings.vault = vault
+            }
+            if (dailyFolder != null) settings.dailyFolder = dailyFolder
             settings.save()
             describe(settings)
         }
@@ -70,9 +80,8 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
     /** Copies keys from text files on the shared storage. Needs FILE:READ. */
     @ReactMethod
     fun importKeys(directory: String, promise: Promise) = settingsThread.run(promise) {
-        @Suppress("DEPRECATION")
-        val found = PluginSettings.findKeys(Environment.getExternalStorageDirectory())
-        val settings = PluginSettings(File(directory))
+        val found = PluginSettings.findKeys(storage())
+        val settings = settingsIn(directory)
         found.forEach { (provider, key) -> settings.setKey(provider, key) }
         if (found.size == 1) settings.provider = found.keys.first()
         if (found.isNotEmpty()) settings.save()
@@ -85,21 +94,24 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
     @ReactMethod
     fun testKey(directory: String, defaultModel: String, promise: Promise) =
         requestThread.run(promise) {
-            val config = PluginSettings(File(directory)).aiConfig(defaultModel)
+            val config = settingsIn(directory).aiConfig(defaultModel)
             if (config == null) "No API key saved." else AiConversation.testApiKey(config)
         }
 
-    /** Sends the picture and resolves to {text, stopReason, refusal}. */
+    /**
+     * Sends the picture and resolves to {text, stopReason, refusal}. With
+     * [withQuestion] the text starts with the question in a <question> tag.
+     */
     @ReactMethod
-    fun ask(directory: String, imagePath: String, defaultModel: String, promise: Promise) =
+    fun ask(directory: String, imagePath: String, defaultModel: String, withQuestion: Boolean, promise: Promise) =
         requestThread.run(promise) {
-            val config = PluginSettings(File(directory)).aiConfig(defaultModel)
+            val config = settingsIn(directory).aiConfig(defaultModel)
                 ?: throw AiApiException("No API key saved.")
             val picture = readSelection(imagePath)
             val request = AiConversation.create(config, systemPrompt = PagePrompts.SYSTEM)
             conversation = request
             try {
-                val result = request.ask(PagePrompts.INSTRUCTION, questionImage = picture)
+                val result = request.ask(PagePrompts.instruction(withQuestion), questionImage = picture)
                 Arguments.createMap().apply {
                     putString("text", result.text)
                     putString("stopReason", result.stopReason)
@@ -115,14 +127,61 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
         conversation?.cancel()
     }
 
-    /** Height in pixels of [text] wrapped to [width] at [fontSize] pixels. */
+    /** Number of lines [text] takes when wrapped to [width] at [fontSize] pixels. */
     @ReactMethod
-    fun measureText(text: String, fontSize: Double, width: Double, promise: Promise) =
+    fun countLines(text: String, fontSize: Double, width: Double, promise: Promise) =
         settingsThread.run(promise) {
             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = fontSize.toFloat() }
             StaticLayout.Builder.obtain(text, 0, text.length, paint, max(1, width.toInt()))
-                .build().height
+                .build().lineCount
         }
+
+    /** Paths of the Obsidian vaults on this Supernote. Needs FILE:READ. */
+    @ReactMethod
+    fun findVaults(promise: Promise) = settingsThread.run(promise) {
+        Arguments.fromList(Vault.find(storage()))
+    }
+
+    /**
+     * Adds a picture and a note to the vault and resolves to the note's path.
+     * Fields: vault, note, text, append, imagePath, picture. Needs FILE:WRITE.
+     */
+    @ReactMethod
+    fun saveToVault(entry: ReadableMap, promise: Promise) {
+        fun field(name: String) = requireNotNull(entry.getString(name)) { "$name is missing" }
+        val path = field("vault")
+        val note = field("note")
+        val text = field("text")
+        val append = entry.getBoolean("append")
+        val imagePath = field("imagePath")
+        val picture = field("picture")
+        settingsThread.run(promise) {
+            val vault = Vault(storage(), path)
+            // First the picture, so that the note never shows a broken one.
+            vault.addPicture(picture, readSelection(imagePath))
+            if (append) vault.append(note, text) else vault.create(note, text)
+        }
+    }
+
+    /** Stops the pen from writing on the notebook behind the plugin's screen. */
+    @ReactMethod
+    fun lockPen(locked: Boolean) {
+        PenLock.set(locked)
+    }
+
+    /**
+     * The plugin runs inside Supernote's plugin app. That app's own folders
+     * outlive an update of the plugin, unlike [pluginDirectory].
+     */
+    private fun settingsIn(pluginDirectory: String): PluginSettings {
+        val app = reactApplicationContext
+        return PluginSettings(
+            listOf(File(app.filesDir, OWN_FOLDER), File(app.cacheDir, OWN_FOLDER), File(pluginDirectory)),
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun storage(): File = Environment.getExternalStorageDirectory()
 
     private fun describe(settings: PluginSettings): WritableMap = Arguments.createMap().apply {
         putString("provider", settings.provider.name)
@@ -132,6 +191,11 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
                 putString("model", settings.model(provider))
             })
         }
+        putMap("obsidian", Arguments.createMap().apply {
+            putString("mode", settings.obsidianMode)
+            putString("vault", settings.vault)
+            putString("dailyFolder", settings.dailyFolder)
+        })
     }
 
     /**
@@ -172,5 +236,6 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
 
     private companion object {
         const val MAX_IMAGE_SIDE = 1568
+        const val OWN_FOLDER = "ask-claude"
     }
 }

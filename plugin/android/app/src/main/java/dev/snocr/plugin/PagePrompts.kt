@@ -21,5 +21,13 @@ object PagePrompts {
           couldn't find a question.
     """.trimIndent()
 
-    const val INSTRUCTION = "This is the part of the page I selected. Answer my handwritten question."
+    private const val INSTRUCTION =
+        "This is the part of the page I selected. Answer my handwritten question."
+
+    /** The question becomes the title of the note in Obsidian. */
+    private const val WITH_QUESTION = INSTRUCTION +
+        " Before the answer, write the question as you read it, on one line inside" +
+        " <question></question>. That line is removed before the answer goes on the page."
+
+    fun instruction(withQuestion: Boolean) = if (withQuestion) WITH_QUESTION else INSTRUCTION
 }

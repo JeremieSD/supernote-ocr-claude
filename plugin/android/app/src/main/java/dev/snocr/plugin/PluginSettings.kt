@@ -7,15 +7,20 @@ import java.io.IOException
 import java.util.Properties
 
 /**
- * Provider, model and API keys, kept in a file in the plugin's private
- * directory (the only place a plugin may write without a permission).
+ * Provider, model, API keys and Obsidian settings, kept in one private file.
+ *
+ * @param directories where the file may be, best place first. It is saved in
+ * the first one that accepts it, because a plugin's own directory is emptied by
+ * every update and Supernote decides what else a plugin may write to.
  */
-class PluginSettings(directory: File) {
-    private val file = File(directory, FILE_NAME)
+class PluginSettings(private val directories: List<File>) {
     private val values = Properties()
 
     init {
-        if (file.isFile) file.inputStream().use { values.load(it) }
+        directories.map { File(it, FILE_NAME) }
+            .filter { it.isFile }
+            .maxByOrNull { it.lastModified() }
+            ?.inputStream()?.use { values.load(it) }
     }
 
     var provider: AiProvider
@@ -44,6 +49,29 @@ class PluginSettings(directory: File) {
         else values.setProperty(KEY + provider.name, trimmed)
     }
 
+    /** Whether and how answers are saved to Obsidian; interpreted by JavaScript. */
+    var obsidianMode: String
+        get() = values.getProperty(OBSIDIAN_MODE) ?: "OFF"
+        set(value) {
+            values.setProperty(OBSIDIAN_MODE, value)
+        }
+
+    /** The vault's folder on the shared storage. */
+    var vault: String
+        get() = values.getProperty(VAULT) ?: DEFAULT_VAULT
+        set(value) = setFolder(VAULT, value)
+
+    /** The folder of the daily notes in the vault. */
+    var dailyFolder: String
+        get() = values.getProperty(DAILY_FOLDER) ?: DEFAULT_DAILY_FOLDER
+        set(value) = setFolder(DAILY_FOLDER, value)
+
+    /** A blank folder brings back the default. */
+    private fun setFolder(name: String, path: String) {
+        val clean = path.split('/').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("/")
+        if (clean.isEmpty()) values.remove(name) else values.setProperty(name, clean)
+    }
+
     /** Request settings for the current provider, or null when it has no key. */
     fun aiConfig(defaultModel: String): AiConfig? {
         val current = provider
@@ -56,11 +84,27 @@ class PluginSettings(directory: File) {
         )
     }
 
-    /** Replaces the file in one step, so an interrupted save can't lose the keys. */
     fun save() {
-        val temporary = File(file.parentFile, "$FILE_NAME.tmp")
+        val saved = directories.firstOrNull { save(it) }
+            ?: throw IOException("Couldn't save the settings.")
+        // An old copy would keep a removed key.
+        directories.filter { it != saved }.forEach { old ->
+            runCatching { File(old, FILE_NAME).delete() }
+        }
+    }
+
+    /** Replaces the file in one step, so an interrupted save can't lose the keys. */
+    private fun save(directory: File): Boolean = try {
+        directory.mkdirs()
+        val temporary = File(directory, "$FILE_NAME.tmp")
         temporary.outputStream().use { values.store(it, null) }
-        if (!temporary.renameTo(file)) throw IOException("Couldn't save the settings.")
+        temporary.renameTo(File(directory, FILE_NAME)).also { moved ->
+            if (!moved) temporary.delete()
+        }
+    } catch (e: IOException) {
+        false
+    } catch (e: SecurityException) {
+        false
     }
 
     private fun key(provider: AiProvider): String? = values.getProperty(KEY + provider.name)
@@ -70,6 +114,13 @@ class PluginSettings(directory: File) {
         private const val PROVIDER = "provider"
         private const val MODEL = "model."
         private const val KEY = "key."
+        private const val OBSIDIAN_MODE = "obsidian.mode"
+        private const val VAULT = "obsidian.vault"
+        private const val DAILY_FOLDER = "obsidian.daily"
+
+        // The same defaults as the Obsidian Bridge plugin.
+        private const val DEFAULT_VAULT = "Document/Obsidian"
+        private const val DEFAULT_DAILY_FOLDER = "Daily"
 
         // Page answers are short, but the model's thinking counts too.
         private const val MAX_TOKENS = 16_000

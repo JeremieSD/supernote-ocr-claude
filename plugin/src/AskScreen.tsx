@@ -1,12 +1,13 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ScrollView, Text, View} from 'react-native';
+import {ScrollView, Text, ToastAndroid, View} from 'react-native';
 import {messageOf, runAsk, type AskDevice, type AskState} from './askFlow';
 import {
   askModel,
   cancelRequest,
+  countLines,
   loadSettings,
-  measureText,
   pluginDir,
+  saveToVault,
 } from './native';
 import {
   closePlugin,
@@ -15,6 +16,7 @@ import {
   readSelection,
   requireAskPermissions,
 } from './notebook';
+import {vaultEntry} from './obsidian';
 import type {Placement} from './placement';
 import {Button, styles} from './ui';
 
@@ -25,8 +27,16 @@ const device: AskDevice = {
   },
   requirePermissions: requireAskPermissions,
   readSelection: async () => readSelection(`${await pluginDir()}/lasso.png`),
-  ask: async image => askModel(image, (await loadSettings()).provider),
-  measureText,
+  ask: async image => {
+    const {provider, obsidian} = await loadSettings();
+    return askModel(image, provider, obsidian.mode !== 'OFF');
+  },
+  countLines,
+  saveToObsidian: async (selection, exchange) => {
+    const {obsidian} = await loadSettings();
+    const entry = vaultEntry(obsidian, selection, exchange, new Date());
+    return entry && saveToVault(entry);
+  },
   isStillOpen,
   insert: insertAnswer,
 };
@@ -56,7 +66,10 @@ export function AskScreen(props: {onSettings: () => void}): React.JSX.Element {
   }, [start, stop]);
 
   useEffect(() => {
-    if (state.step === 'done') {
+    if (state.step === 'done' && !state.problem) {
+      if (state.saved) {
+        ToastAndroid.show('Saved to Obsidian', ToastAndroid.SHORT);
+      }
       closePlugin();
     }
   }, [state]);
@@ -99,6 +112,11 @@ export function AskScreen(props: {onSettings: () => void}): React.JSX.Element {
       return (
         <View style={[styles.screen, styles.center]}>
           <Text style={styles.title}>The answer is on the page.</Text>
+          {state.problem && (
+            <Text style={[styles.body, styles.gapAbove]}>
+              It was not saved to Obsidian: {state.problem}
+            </Text>
+          )}
           <View style={styles.heading}>
             <Button label="Close" onPress={close} />
           </View>
@@ -144,6 +162,7 @@ function Message(props: {
   return (
     <View style={styles.screen}>
       <Text style={styles.title}>{props.title}</Text>
+      <View style={styles.rule} />
       {props.note && (
         <Text style={[styles.body, styles.gapAbove]}>{props.note}</Text>
       )}

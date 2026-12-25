@@ -4,6 +4,7 @@ import {
   PluginManager,
   PluginNoteAPI,
 } from 'sn-plugin-lib';
+import {lockPen} from './native';
 import type {Placement, Rect, Size} from './placement';
 
 /** A lasso selection and the page it is on. */
@@ -24,6 +25,7 @@ const PERMISSIONS = {
 
 /** The notebook app can leave a call unanswered, mostly right after startup. */
 const HOST_TIMEOUT_MS = 20_000;
+const SETTLE_TIMEOUT_MS = 4_000;
 
 /** Unwraps the SDK's {success, result, error} and gives up when it hangs. */
 async function host<T>(what: string, call: Promise<unknown>): Promise<T> {
@@ -55,7 +57,14 @@ async function host<T>(what: string, call: Promise<unknown>): Promise<T> {
 
 async function requirePermission(permission: string, reason: string) {
   // 0 is no and -1 is dismissed; 1 is "this time" and 2 is "always".
-  if ((await PluginManager.hasPermission(permission)) > 0) {
+  let current: number;
+  try {
+    current = await PluginManager.hasPermission(permission);
+  } catch {
+    // Firmware from before plugins needed permissions.
+    return;
+  }
+  if (current > 0) {
     return;
   }
   const answer = await PluginManager.requestPermission(permission, reason);
@@ -83,23 +92,34 @@ export const requireInternet = () =>
   requirePermission(PERMISSIONS.internet, 'Check the API key.');
 
 export const requireFileReading = () =>
-  requirePermission(PERMISSIONS.readNotes, 'Read the API key file.');
+  requirePermission(
+    PERMISSIONS.readNotes,
+    'Find your API key file or Obsidian vault.',
+  );
+
+export const requireFileWriting = () =>
+  requirePermission(PERMISSIONS.writeNotes, 'Save answers to Obsidian.');
 
 export async function readSelection(imagePath: string): Promise<Selection> {
   const rect = await host<Rect>(
     'read the selection',
     PluginCommAPI.getLassoRect(),
   );
-  await host(
-    'take a picture of the selection',
-    PluginCommAPI.generateLassoPreview(imagePath),
-  );
+  await takePicture(imagePath);
   const {notePath, page} = await currentPage();
   const pageSize = await host<Size>(
     'read the page size',
     PluginFileAPI.getPageSize(notePath, page),
   );
-  const occupied = await readOccupied(notePath, page);
+  const screenSize = await host<Size>(
+    'read the screen size',
+    PluginCommAPI.getPageDisplaySize(),
+  ).catch(() => pageSize);
+  const occupied = await readOccupied(
+    notePath,
+    page,
+    pageSize.width / (screenSize?.width || pageSize.width),
+  );
   return {notePath, page, pageSize, rect, occupied, image: imagePath};
 }
 
@@ -125,9 +145,96 @@ export async function insertAnswer(text: string, place: Placement) {
       textEditable: 0,
     }),
   );
+  await Promise.race([
+    settleTextBox(text, place),
+    new Promise(resolve => setTimeout(resolve, SETTLE_TIMEOUT_MS)),
+  ]);
 }
 
-export const closePlugin = () => PluginManager.closePluginView();
+/**
+ * A new text box is drawn at a default size until something changes it.
+ * Writing the same box again is enough. Harmless when it doesn't work.
+ */
+async function settleTextBox(text: string, place: Placement) {
+  let box: TextElement | null = null;
+  try {
+    const {notePath, page} = await currentPage();
+    // The new box can only be read back after a save.
+    await PluginNoteAPI.saveCurrentNote();
+    box = await host<TextElement>(
+      'read the answer back',
+      PluginFileAPI.getLastElement(),
+    );
+    if (box?.textBox?.textContentFull !== text) {
+      return;
+    }
+    const {rect: textRect, fontSize} = place;
+    await host(
+      'set the text size',
+      PluginFileAPI.modifyElements(notePath, page, [
+        {
+          ...box,
+          // New elements can say -1 here, which would be refused.
+          pageNum: page,
+          layerNum: box.layerNum ?? 0,
+          textBox: {...box.textBox, textRect, fontSize, textFrameWidthType: 0},
+        },
+      ]),
+    );
+    await PluginNoteAPI.saveCurrentNote();
+  } catch {
+    // The answer is on the page; moving it by hand settles it too.
+  } finally {
+    release(box);
+  }
+}
+
+type TextElement = PageElement & {
+  layerNum?: number;
+  textBox?: {textContentFull?: string | null; textRect?: Rect} | null;
+};
+
+/** Elements hold memory in the notebook app until they are released. */
+const release = (element: PageElement | null) => {
+  element?.recycle?.()?.catch(() => undefined);
+};
+
+export function closePlugin() {
+  lockPen(false);
+  return PluginManager.closePluginView();
+}
+
+const MAX_PICTURE_SIDE = 1568;
+
+async function takePicture(imagePath: string) {
+  const what = 'take a picture of the selection';
+  try {
+    await host(what, PluginCommAPI.generateLassoPreview(imagePath));
+  } catch (error) {
+    // The way other plugins do it: save the selection as a sticker first.
+    const sticker = `${imagePath}.sticker`;
+    try {
+      await host(what, PluginCommAPI.saveStickerByLasso(sticker));
+      const size = await host<Size>(
+        what,
+        PluginCommAPI.getStickerSize(sticker),
+      );
+      const scale = Math.min(
+        1,
+        MAX_PICTURE_SIDE / Math.max(size.width, size.height),
+      );
+      await host(
+        what,
+        PluginCommAPI.generateStickerThumbnail(sticker, imagePath, {
+          width: Math.max(1, Math.round(size.width * scale)),
+          height: Math.max(1, Math.round(size.height * scale)),
+        }),
+      );
+    } catch {
+      throw error;
+    }
+  }
+}
 
 async function currentPage(): Promise<{notePath: string; page: number}> {
   return {
@@ -142,18 +249,38 @@ async function currentPage(): Promise<{notePath: string; page: number}> {
   };
 }
 
-async function readOccupied(notePath: string, page: number): Promise<Rect[]> {
+/** @param scale page pixels per screen pixel; not 1 for another model's notes */
+async function readOccupied(
+  notePath: string,
+  page: number,
+  scale: number,
+): Promise<Rect[]> {
   const elements = await host<PageElement[]>(
     'read the page',
     PluginFileAPI.getElements(page, notePath) as Promise<unknown>,
   );
   return (elements ?? []).flatMap(element => {
     const bounds = elementBounds(element);
-    // Elements hold memory in the notebook app until they are released.
-    element.recycle?.()?.catch(() => undefined);
-    return bounds ? [bounds] : [];
+    release(element);
+    if (!bounds) {
+      return [];
+    }
+    const scaled = scaleRect(bounds, scale);
+    // Handwriting is given in screen pixels. For the rest that is not known,
+    // so when it matters both places are avoided.
+    return scale === 1 || isInk(element) ? [scaled] : [bounds, scaled];
   });
 }
+
+const isInk = ({textBox, picture, link, title, geometry}: PageElement) =>
+  !(textBox || picture || link || title || geometry);
+
+const scaleRect = (r: Rect, scale: number): Rect => ({
+  left: r.left * scale,
+  top: r.top * scale,
+  right: r.right * scale,
+  bottom: r.bottom * scale,
+});
 
 type Box = {X: number; Y: number; width: number; height: number};
 

@@ -8,8 +8,8 @@ const row = (top: number, bottom: number): Rect => ({
   right: 1500,
   bottom,
 });
-/** Text that takes `lines` lines at any size. */
-const lines = (count: number) => async (fontSize: number) => count * fontSize;
+/** Text that takes `count` lines at any size. */
+const lines = (count: number) => async () => count;
 
 test('goes right below the selection when that is blank', async () => {
   const place = await placeAnswer(page, question, [question], lines(5));
@@ -19,6 +19,12 @@ test('goes right below the selection when that is blank', async () => {
   expect(place.rect.top).toBeLessThan(question.bottom + 40);
   expect(place.rect.left).toBeGreaterThan(0);
   expect(place.rect.right).toBeLessThan(page.width);
+});
+
+test('makes the box exactly as tall as the notebook expects', async () => {
+  // Otherwise the text changes size when the box is moved.
+  const {rect, fontSize} = await placeAnswer(page, question, [], lines(6));
+  expect(rect.bottom - rect.top).toBe((6 * fontSize * 5) / 3);
 });
 
 test('skips notes below and gaps that are too small', async () => {
@@ -35,7 +41,7 @@ test('ignores notes above the selection', async () => {
 
 test('uses smaller text before giving up', async () => {
   const low = {...question, bottom: 2100};
-  const place = await placeAnswer(page, low, [], lines(7));
+  const place = await placeAnswer(page, low, [], lines(6));
   expect(place.overlaps).toBe(false);
   expect(place.fontSize).toBeLessThan(40);
   expect(place.rect.bottom).toBeLessThanOrEqual(page.height);

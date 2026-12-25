@@ -1,5 +1,6 @@
 import type {Answer} from './native';
 import type {Selection} from './notebook';
+import {splitQuestion, type Exchange} from './obsidian';
 import {placeAnswer, type Placement} from './placement';
 import {toPlainText} from './plainText';
 
@@ -10,7 +11,8 @@ export type AskState =
   | {step: 'failed'; message: string}
   /** The answer is shown here because it isn't on the page. */
   | {step: 'answer'; text: string; note: string; retryPlacement?: Placement}
-  | {step: 'done'};
+  /** `saved` is the note in Obsidian; `problem` is why there is none. */
+  | {step: 'done'; saved?: string; problem?: string};
 
 /** Everything the flow needs from the device, so that tests can replace it. */
 export type AskDevice = {
@@ -18,7 +20,12 @@ export type AskDevice = {
   requirePermissions(): Promise<void>;
   readSelection(): Promise<Selection>;
   ask(image: string): Promise<Answer>;
-  measureText(text: string, fontSize: number, width: number): Promise<number>;
+  countLines(text: string, fontSize: number, width: number): Promise<number>;
+  /** Resolves to the note's path, or null when saving is turned off. */
+  saveToObsidian(
+    selection: Selection,
+    exchange: Exchange,
+  ): Promise<string | null>;
   isStillOpen(selection: Selection): Promise<boolean>;
   insert(text: string, place: Placement): Promise<void>;
 };
@@ -59,7 +66,8 @@ export async function runAsk(
     return;
   }
 
-  const text = toPlainText(answer.text);
+  const exchange = splitQuestion(answer.text);
+  const text = toPlainText(exchange.answer);
   if (answer.stopReason === 'refusal') {
     const reason = answer.refusal ? ` (${answer.refusal})` : '';
     return show({
@@ -78,19 +86,36 @@ export async function runAsk(
     });
   }
 
+  // First, so that the answer is kept whatever happens on the page.
+  let saved: string | undefined;
+  let problem: string | undefined;
+  try {
+    saved = (await device.saveToObsidian(selection, exchange)) ?? undefined;
+  } catch (error) {
+    problem = messageOf(error);
+  }
+  const withObsidian = (note: string) => {
+    if (saved) {
+      return `${note} It is saved in Obsidian: ${saved}`;
+    }
+    return problem ? `${note} Not saved to Obsidian: ${problem}` : note;
+  };
+
   let place: Placement | undefined;
   try {
     place = await placeAnswer(
       selection.pageSize,
       selection.rect,
       selection.occupied,
-      (fontSize, width) => device.measureText(text, fontSize, width),
+      (fontSize, width) => device.countLines(text, fontSize, width),
     );
     if (!(await device.isStillOpen(selection))) {
       return show({
         step: 'answer',
         text,
-        note: 'Another page is open now, so the answer was not put on it.',
+        note: withObsidian(
+          'Another page is open now, so the answer was not put on it.',
+        ),
       });
     }
     if (isCancelled()) {
@@ -100,17 +125,19 @@ export async function runAsk(
       return show({
         step: 'answer',
         text,
-        note: 'There is not enough blank space below your question.',
+        note: withObsidian(
+          'There is not enough blank space below your question.',
+        ),
         retryPlacement: place,
       });
     }
     await device.insert(text, place);
-    show({step: 'done'});
+    show({step: 'done', saved, problem});
   } catch (error) {
     show({
       step: 'answer',
       text,
-      note: messageOf(error),
+      note: withObsidian(messageOf(error)),
       retryPlacement: place,
     });
   }

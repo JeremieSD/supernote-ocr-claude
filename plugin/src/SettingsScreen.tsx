@@ -3,23 +3,39 @@ import {ScrollView, Text, TextInput, View} from 'react-native';
 import {messageOf} from './askFlow';
 import {defaultModel, MODELS, PROVIDERS, type Provider} from './models';
 import {
+  findVaults,
   importKeys,
   loadSettings,
   saveSettings,
   testKey,
+  type ObsidianMode,
   type Settings,
 } from './native';
-import {closePlugin, requireFileReading, requireInternet} from './notebook';
+import {
+  closePlugin,
+  requireFileReading,
+  requireFileWriting,
+  requireInternet,
+} from './notebook';
 import {Button, Option, styles} from './ui';
 
 const nameOf = (provider: Provider) =>
   PROVIDERS.find(p => p.id === provider)?.label ?? provider;
+
+const OBSIDIAN_MODES: {id: ObsidianMode; label: string}[] = [
+  {id: 'OFF', label: "Don't save answers"},
+  {id: 'NOTE', label: 'A new note for each answer'},
+  {id: 'DAILY', label: "Add to today's daily note"},
+];
 
 /** Every change is saved right away; there is no save button to forget. */
 export function SettingsScreen(): React.JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [key, setKey] = useState('');
   const [customModel, setCustomModel] = useState('');
+  const [vault, setVault] = useState('');
+  const [dailyFolder, setDailyFolder] = useState('');
+  const [foundVaults, setFoundVaults] = useState<string[]>([]);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -68,12 +84,38 @@ export function SettingsScreen(): React.JSX.Element {
       return (await testKey(provider)) ?? 'The API key works.';
     });
 
+  const chooseObsidianMode = (obsidianMode: ObsidianMode) =>
+    run(async () => {
+      if (obsidianMode !== 'OFF') {
+        await requireFileWriting();
+      }
+      setSettings(await saveSettings({obsidianMode}));
+      return '';
+    });
+
+  const chooseVault = async (path: string) => {
+    await save({vault: path}, 'Vault folder saved.');
+    setVault('');
+  };
+
+  const searchVaults = () =>
+    run(async () => {
+      setStatus('Looking…');
+      await requireFileReading();
+      const found = await findVaults();
+      setFoundVaults(found);
+      return found.length > 0
+        ? 'Choose your vault below.'
+        : 'No vault found that was opened in Obsidian on this Supernote.';
+    });
+
   return (
     <View style={styles.screen}>
       <View style={[styles.row, styles.spread]}>
         <Text style={styles.title}>Ask Claude settings</Text>
         <Button label="Close" onPress={closePlugin} />
       </View>
+      <View style={styles.rule} />
       <Text style={[styles.body, styles.gapAbove]}>{status}</Text>
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
         {settings && renderFields(settings)}
@@ -138,7 +180,9 @@ export function SettingsScreen(): React.JSX.Element {
         </View>
         <Text style={[styles.body, styles.gapAbove]}>
           To avoid typing, copy a text file with only the key to the MyStyle
-          folder. Name it claude_api_key.txt or openrouter_api_key.txt.
+          folder. Name it claude_api_key.txt or openrouter_api_key.txt. That
+          folder can sync to your cloud storage, so turn sync off first and
+          delete the file afterwards.
         </Text>
 
         <Text style={styles.heading}>Model</Text>
@@ -170,6 +214,89 @@ export function SettingsScreen(): React.JSX.Element {
             onPress={() => save({model: customModel}, 'Model saved.')}
           />
         </View>
+
+        <Text style={styles.heading}>Obsidian</Text>
+        {OBSIDIAN_MODES.map(m => (
+          <Option
+            key={m.id}
+            label={m.label}
+            selected={m.id === current.obsidian.mode}
+            onPress={() => chooseObsidianMode(m.id)}
+          />
+        ))}
+        {current.obsidian.mode !== 'OFF' && renderVault(current)}
+      </>
+    );
+  }
+
+  function renderVault({obsidian}: Settings) {
+    return (
+      <>
+        <Text style={[styles.body, styles.gapAbove]}>
+          Vault folder on this Supernote: {obsidian.vault}
+        </Text>
+        {foundVaults.map(path => (
+          <Option
+            key={path}
+            label={path}
+            selected={path === obsidian.vault}
+            onPress={() => chooseVault(path)}
+          />
+        ))}
+        <TextInput
+          accessibilityLabel="Vault folder"
+          autoCapitalize="none"
+          autoCorrect={false}
+          onChangeText={setVault}
+          placeholder="Other folder, such as Document/My vault"
+          placeholderTextColor="#666666"
+          style={[styles.input, styles.gapAbove]}
+          value={vault}
+        />
+        <View style={styles.row}>
+          <Button
+            disabled={busy || !vault.trim()}
+            label="Use this folder"
+            onPress={() => chooseVault(vault)}
+          />
+          <Button
+            disabled={busy}
+            label="Find my vault"
+            onPress={searchVaults}
+          />
+        </View>
+        {obsidian.mode === 'DAILY' && (
+          <>
+            <Text style={[styles.body, styles.gapAbove]}>
+              Daily notes folder in the vault: {obsidian.dailyFolder}
+            </Text>
+            <TextInput
+              accessibilityLabel="Daily notes folder"
+              autoCapitalize="none"
+              autoCorrect={false}
+              onChangeText={setDailyFolder}
+              placeholder="Other daily notes folder"
+              placeholderTextColor="#666666"
+              style={[styles.input, styles.gapAbove]}
+              value={dailyFolder}
+            />
+            <View style={styles.row}>
+              <Button
+                disabled={busy || !dailyFolder.trim()}
+                label="Use for daily notes"
+                onPress={async () => {
+                  await save({dailyFolder}, 'Daily notes folder saved.');
+                  setDailyFolder('');
+                }}
+              />
+            </View>
+          </>
+        )}
+        <Text style={[styles.body, styles.gapAbove]}>
+          Each note holds your question, the answer and a picture of what you
+          selected. The plugin only adds to this folder. Getting it to your
+          other devices is up to Obsidian or your sync.
+        </Text>
       </>
     );
   }

@@ -48,15 +48,22 @@ export function Option(props: {
 
 export const styles = StyleSheet.create({
   screen: {flex: 1, backgroundColor: '#ffffff', padding: 32},
-  title: {fontSize: 28, fontWeight: '700', color: '#000000'},
-  heading: {
-    fontSize: 20,
+  title: {
+    fontFamily: 'serif',
+    fontSize: 32,
     fontWeight: '700',
     color: '#000000',
-    marginTop: 28,
+  },
+  rule: {borderTopWidth: 1, borderColor: '#000000', marginTop: 16},
+  heading: {
+    fontFamily: 'serif',
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#000000',
+    marginTop: 32,
     marginBottom: 8,
   },
-  body: {fontSize: 18, lineHeight: 26, color: '#000000', flexShrink: 1},
+  body: {fontSize: 20, lineHeight: 29, color: '#000000', flexShrink: 1},
   gapAbove: {marginTop: 12},
   center: {flex: 1, justifyContent: 'center', alignItems: 'center'},
   scroll: {flex: 1, marginVertical: 20},

@@ -1,8 +1,10 @@
-import {PluginManager} from 'sn-plugin-lib';
-import {elementBounds, requireInternet} from '../src/notebook';
+import {PluginCommAPI, PluginFileAPI, PluginManager} from 'sn-plugin-lib';
+import {elementBounds, readSelection, requireInternet} from '../src/notebook';
 
 jest.mock('sn-plugin-lib', () => ({
   PluginManager: {hasPermission: jest.fn(), requestPermission: jest.fn()},
+  PluginCommAPI: {},
+  PluginFileAPI: {},
 }));
 
 const has = jest.mocked(PluginManager.hasPermission);
@@ -25,6 +27,11 @@ test('asks for a missing permission and accepts only a yes', async () => {
     request.mockResolvedValue(no);
     await expect(requireInternet()).rejects.toThrow('Permission needed');
   }
+});
+
+test('goes on when the firmware has no permissions', async () => {
+  has.mockRejectedValue(new Error('not supported'));
+  await expect(requireInternet()).resolves.toBeUndefined();
 });
 
 test.each([
@@ -85,4 +92,60 @@ test('has no bounds for an element without a position', () => {
   };
   expect(elementBounds({recognizeResult: zero})).toBeNull();
   expect(elementBounds({})).toBeNull();
+});
+
+describe('reading a selection', () => {
+  const ok = (result: unknown) =>
+    jest.fn(async () => ({success: true, result}));
+  const no = jest.fn(async () => ({success: false}));
+  const ink = {
+    up_left_point_x: 100,
+    up_left_point_y: 200,
+    down_right_point_x: 300,
+    down_right_point_y: 400,
+  };
+  const box = {left: 100, top: 200, right: 300, bottom: 400};
+  const doubled = {left: 200, top: 400, right: 600, bottom: 800};
+
+  beforeEach(() => {
+    Object.assign(PluginCommAPI, {
+      getLassoRect: ok(box),
+      generateLassoPreview: ok(true),
+      getCurrentFilePath: ok('/a.note'),
+      getCurrentPageNum: ok(0),
+      getPageDisplaySize: ok({width: 960, height: 1280}),
+      saveStickerByLasso: ok(true),
+      getStickerSize: ok({width: 3136, height: 100}),
+      generateStickerThumbnail: ok(true),
+    });
+    Object.assign(PluginFileAPI, {
+      getPageSize: ok({width: 1920, height: 2560}),
+      getElements: ok([{recognizeResult: ink}, {textBox: {textRect: box}}]),
+    });
+  });
+
+  test("scales another model's handwriting to the page", async () => {
+    const {occupied, rect} = await readSelection('/p.png');
+    expect(rect).toEqual(box);
+    // For the text box it isn't known which of the two is right.
+    expect(occupied).toEqual([doubled, box, doubled]);
+  });
+
+  test('falls back to a sticker for the picture', async () => {
+    Object.assign(PluginCommAPI, {generateLassoPreview: no});
+    await readSelection('/p.png');
+    expect(PluginCommAPI.generateStickerThumbnail).toHaveBeenCalledWith(
+      '/p.png.sticker',
+      '/p.png',
+      {width: 1568, height: 50},
+    );
+  });
+
+  test('fails when no picture can be made', async () => {
+    Object.assign(PluginCommAPI, {
+      generateLassoPreview: no,
+      saveStickerByLasso: no,
+    });
+    await expect(readSelection('/p.png')).rejects.toThrow('take a picture');
+  });
 });

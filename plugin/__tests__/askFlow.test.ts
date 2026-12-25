@@ -20,7 +20,8 @@ async function run(
     requirePermissions: jest.fn(async () => {}),
     readSelection: jest.fn(async () => selection),
     ask: jest.fn(async () => answer),
-    measureText: jest.fn(async (_: string, size: number) => size),
+    countLines: jest.fn(async () => 1),
+    saveToObsidian: jest.fn(async (): Promise<string | null> => null),
     isStillOpen: jest.fn(async () => true),
     insert: jest.fn(async () => {}),
     ...overrides,
@@ -81,7 +82,7 @@ test.each([
     'it was cut off',
     {ask: async () => ({...answer, stopReason: 'max_tokens'})},
   ],
-  ['there is no blank space', {measureText: async () => 9999}],
+  ['there is no blank space', {countLines: async () => 9999}],
 ])('shows the answer instead of inserting it when %s', async (_, overrides) => {
   const {device, last} = await run(overrides);
   expect(last).toMatchObject({step: 'answer', text: '42'});
@@ -98,6 +99,38 @@ test('keeps the answer when writing it fails', async () => {
   });
 });
 
+test('saves to Obsidian without the question tag on the page', async () => {
+  const {device, last} = await run({
+    ask: async () => ({
+      ...answer,
+      text: '<question>What is\n6 x 7?</question>\n**42**',
+    }),
+    saveToObsidian: jest.fn(async () => 'Ask Claude/note.md'),
+  });
+  expect(device.saveToObsidian).toHaveBeenCalledWith(selection, {
+    question: 'What is 6 x 7?',
+    answer: '**42**',
+  });
+  expect(device.insert).toHaveBeenCalledWith('42', expect.anything());
+  expect(last).toEqual({step: 'done', saved: 'Ask Claude/note.md'});
+});
+
+test('still answers on the page when saving to Obsidian fails', async () => {
+  const {device, last} = await run({saveToObsidian: fails('no space left')});
+  expect(device.insert).toHaveBeenCalled();
+  expect(last).toEqual({step: 'done', problem: 'no space left'});
+});
+
+test('says where the answer is when it is not on the page', async () => {
+  const {last} = await run({
+    isStillOpen: async () => false,
+    saveToObsidian: async () => 'Ask Claude/note.md',
+  });
+  expect(last).toMatchObject({
+    note: expect.stringContaining('saved in Obsidian: Ask Claude/note.md'),
+  });
+});
+
 test('never writes after being cancelled', async () => {
   let cancelled = false;
   const {device, states} = await run(
@@ -110,5 +143,6 @@ test('never writes after being cancelled', async () => {
     () => cancelled,
   );
   expect(device.insert).not.toHaveBeenCalled();
+  expect(device.saveToObsidian).not.toHaveBeenCalled();
   expect(states.map(s => s.step)).toEqual(['reading', 'thinking']);
 });
