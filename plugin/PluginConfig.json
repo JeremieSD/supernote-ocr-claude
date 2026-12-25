@@ -1,20 +1,21 @@
 {
   "name": {
-    "en": "Ask Claude"
+    "en": "Claude & Obsidian"
   },
   "desc": {
-    "en": "Lasso a handwritten question and get the answer on the page."
+    "en": "Get handwritten questions answered on the page, and sync your Obsidian vault with this Supernote."
   },
   "author": "JeremieSD",
   "iconPath": "assets/icon.png",
-  "versionName": "0.1.0",
+  "versionName": "0.2.0",
   "versionCode": "1",
   "pluginID": "askclaude7m2q9xk",
   "pluginKey": "askclaude",
   "jsMainPath": "index",
   "uses-permissions": [
-    "plugin.permission.INTERNET",
     "plugin.permission.FILE:READ",
-    "plugin.permission.FILE:WRITE"
+    "plugin.permission.FILE:WRITE",
+    "plugin.permission.FILE:DELETE",
+    "plugin.permission.INTERNET"
   ]
 }

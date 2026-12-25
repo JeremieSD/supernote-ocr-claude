@@ -58,20 +58,11 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
         val chosen = changes.getString("provider")
         val model = changes.getString("model")
         val key = changes.getString("key")
-        val obsidianMode = changes.getString("obsidianMode")
-        val vault = changes.getString("vault")
-        val dailyFolder = changes.getString("dailyFolder")
         settingsThread.run(promise) {
             val settings = settingsIn(directory)
             if (chosen != null) settings.provider = AiProvider.valueOf(chosen)
             if (model != null) settings.setModel(settings.provider, model)
             if (key != null) settings.setKey(settings.provider, key)
-            if (obsidianMode != null) settings.obsidianMode = obsidianMode
-            if (vault != null) {
-                if (vault.isNotBlank()) Vault(storage(), vault) // checks the path
-                settings.vault = vault
-            }
-            if (dailyFolder != null) settings.dailyFolder = dailyFolder
             settings.save()
             describe(settings)
         }
@@ -99,19 +90,19 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
         }
 
     /**
-     * Sends the picture and resolves to {text, stopReason, refusal}. With
-     * [withQuestion] the text starts with the question in a <question> tag.
+     * Sends the picture and resolves to {text, stopReason, refusal}. The text
+     * starts with the question in a <question> tag.
      */
     @ReactMethod
-    fun ask(directory: String, imagePath: String, defaultModel: String, withQuestion: Boolean, promise: Promise) =
+    fun ask(directory: String, imagePath: String, defaultModel: String, promise: Promise) =
         requestThread.run(promise) {
             val config = settingsIn(directory).aiConfig(defaultModel)
                 ?: throw AiApiException("No API key saved.")
-            val picture = readSelection(imagePath)
+            val picture = File(imagePath).readBytes()
             val request = AiConversation.create(config, systemPrompt = PagePrompts.SYSTEM)
             conversation = request
             try {
-                val result = request.ask(PagePrompts.instruction(withQuestion), questionImage = picture)
+                val result = request.ask(PagePrompts.INSTRUCTION, questionImage = picture)
                 Arguments.createMap().apply {
                     putString("text", result.text)
                     putString("stopReason", result.stopReason)
@@ -136,31 +127,21 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
                 .build().lineCount
         }
 
-    /** Paths of the Obsidian vaults on this Supernote. Needs FILE:READ. */
-    @ReactMethod
-    fun findVaults(promise: Promise) = settingsThread.run(promise) {
-        Arguments.fromList(Vault.find(storage()))
-    }
-
     /**
-     * Adds a picture and a note to the vault and resolves to the note's path.
-     * Fields: vault, note, text, append, imagePath, picture. Needs FILE:WRITE.
+     * Puts the lasso picture on white, in place. Its background can be
+     * transparent, which the model and Obsidian's dark theme show as black.
      */
     @ReactMethod
-    fun saveToVault(entry: ReadableMap, promise: Promise) {
-        fun field(name: String) = requireNotNull(entry.getString(name)) { "$name is missing" }
-        val path = field("vault")
-        val note = field("note")
-        val text = field("text")
-        val append = entry.getBoolean("append")
-        val imagePath = field("imagePath")
-        val picture = field("picture")
-        settingsThread.run(promise) {
-            val vault = Vault(storage(), path)
-            // First the picture, so that the note never shows a broken one.
-            vault.addPicture(picture, readSelection(imagePath))
-            if (append) vault.append(note, text) else vault.create(note, text)
-        }
+    fun putOnWhite(imagePath: String, promise: Promise) = settingsThread.run(promise) {
+        val picture = readOnWhite(imagePath)
+        File(imagePath).writeBytes(picture)
+        null
+    }
+
+    /** A private folder that outlives updates of the plugin, or null. */
+    @ReactMethod
+    fun lastingFolder(promise: Promise) = settingsThread.run(promise) {
+        lastingFolders().firstOrNull { it.isDirectory || it.mkdirs() }?.path
     }
 
     /** Stops the pen from writing on the notebook behind the plugin's screen. */
@@ -171,14 +152,14 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
 
     /**
      * The plugin runs inside Supernote's plugin app. That app's own folders
-     * outlive an update of the plugin, unlike [pluginDirectory].
+     * outlive an update of the plugin; the plugin's own folder doesn't.
      */
-    private fun settingsIn(pluginDirectory: String): PluginSettings {
-        val app = reactApplicationContext
-        return PluginSettings(
-            listOf(File(app.filesDir, OWN_FOLDER), File(app.cacheDir, OWN_FOLDER), File(pluginDirectory)),
-        )
-    }
+    private fun lastingFolders(): List<File> =
+        listOf(reactApplicationContext.filesDir, reactApplicationContext.cacheDir)
+            .map { File(it, OWN_FOLDER) }
+
+    private fun settingsIn(pluginDirectory: String) =
+        PluginSettings(lastingFolders() + File(pluginDirectory))
 
     @Suppress("DEPRECATION")
     private fun storage(): File = Environment.getExternalStorageDirectory()
@@ -191,18 +172,9 @@ class AskClaudeModule(context: ReactApplicationContext) : ReactContextBaseJavaMo
                 putString("model", settings.model(provider))
             })
         }
-        putMap("obsidian", Arguments.createMap().apply {
-            putString("mode", settings.obsidianMode)
-            putString("vault", settings.vault)
-            putString("dailyFolder", settings.dailyFolder)
-        })
     }
 
-    /**
-     * Loads the lasso picture and puts it on white: ink on a transparent
-     * background would reach the model as black on black.
-     */
-    private fun readSelection(path: String): ByteArray {
+    private fun readOnWhite(path: String): ByteArray {
         val source = BitmapFactory.decodeFile(path)
             ?: throw IOException("Couldn't read the picture of the selection.")
         val scale = minOf(1f, MAX_IMAGE_SIDE.toFloat() / max(source.width, source.height))

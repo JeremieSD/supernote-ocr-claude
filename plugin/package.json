@@ -1,16 +1,20 @@
 {
   "name": "AskClaude",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
-    "lint": "eslint .",
+    "lint": "eslint . --ext .js,.ts,.tsx --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "jest",
-    "package": "./package.sh"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "package": "./package.sh",
+    "preview": "node tools/preview/serve.mjs",
+    "preview:check": "node tools/preview/shots.cjs"
   },
   "dependencies": {
     "react": "19.0.0",
     "react-native": "0.79.2",
+    "react-native-fs": "2.20.0",
     "sn-plugin-lib": "0.2.5"
   },
   "devDependencies": {
@@ -26,13 +30,17 @@
     "@types/jest": "^29.5.13",
     "@types/react": "^19.0.0",
     "@types/react-test-renderer": "^19.0.0",
+    "esbuild": "0.25.12",
     "eslint": "^8.19.0",
     "jest": "^29.6.3",
     "prettier": "2.8.8",
+    "react-dom": "19.0.0",
+    "react-native-web": "0.21.2",
     "react-test-renderer": "19.0.0",
     "typescript": "5.0.4"
   },
   "engines": {
     "node": ">=18"
-  }
+  },
+  "description": "Ask Claude on a Supernote page, and sync with an Obsidian vault"
 }

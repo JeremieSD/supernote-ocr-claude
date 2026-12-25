@@ -7,7 +7,7 @@ import java.io.IOException
 import java.util.Properties
 
 /**
- * Provider, model, API keys and Obsidian settings, kept in one private file.
+ * Provider, models and API keys, kept in one private file.
  *
  * @param directories where the file may be, best place first. It is saved in
  * the first one that accepts it, because a plugin's own directory is emptied by
@@ -47,29 +47,6 @@ class PluginSettings(private val directories: List<File>) {
         val trimmed = key.trim()
         if (trimmed.isEmpty()) values.remove(KEY + provider.name)
         else values.setProperty(KEY + provider.name, trimmed)
-    }
-
-    /** Whether and how answers are saved to Obsidian; interpreted by JavaScript. */
-    var obsidianMode: String
-        get() = values.getProperty(OBSIDIAN_MODE) ?: "OFF"
-        set(value) {
-            values.setProperty(OBSIDIAN_MODE, value)
-        }
-
-    /** The vault's folder on the shared storage. */
-    var vault: String
-        get() = values.getProperty(VAULT) ?: DEFAULT_VAULT
-        set(value) = setFolder(VAULT, value)
-
-    /** The folder of the daily notes in the vault. */
-    var dailyFolder: String
-        get() = values.getProperty(DAILY_FOLDER) ?: DEFAULT_DAILY_FOLDER
-        set(value) = setFolder(DAILY_FOLDER, value)
-
-    /** A blank folder brings back the default. */
-    private fun setFolder(name: String, path: String) {
-        val clean = path.split('/').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("/")
-        if (clean.isEmpty()) values.remove(name) else values.setProperty(name, clean)
     }
 
     /** Request settings for the current provider, or null when it has no key. */
@@ -114,13 +91,6 @@ class PluginSettings(private val directories: List<File>) {
         private const val PROVIDER = "provider"
         private const val MODEL = "model."
         private const val KEY = "key."
-        private const val OBSIDIAN_MODE = "obsidian.mode"
-        private const val VAULT = "obsidian.vault"
-        private const val DAILY_FOLDER = "obsidian.daily"
-
-        // The same defaults as the Obsidian Bridge plugin.
-        private const val DEFAULT_VAULT = "Document/Obsidian"
-        private const val DEFAULT_DAILY_FOLDER = "Daily"
 
         // Page answers are short, but the model's thinking counts too.
         private const val MAX_TOKENS = 16_000

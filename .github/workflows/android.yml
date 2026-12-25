@@ -51,6 +51,11 @@ jobs:
           cache: npm
           cache-dependency-path: plugin/package-lock.json
 
+      # The WebDAV tests also run against a real server. Without rclone they
+      # are skipped.
+      - name: Install rclone
+        run: sudo apt-get update && sudo apt-get install -y rclone
+
       - run: npm ci
 
       - name: Check and test the JavaScript
@@ -102,7 +107,8 @@ jobs:
             - Commit: `${{ github.sha }}`
             - Built: ${{ github.event.head_commit.timestamp || 'manual dispatch' }}
 
-            **AskClaude.snplg** is the notebook plugin: copy it to the
+            **AskClaude.snplg** is the notebook plugin (Ask Claude and
+            Obsidian sync in one): copy it to the
             `MyStyle` folder, then Settings → Apps → Plugins → Add Plugin.
 
             **app-release.apk** is the standalone app: open it on the Manta

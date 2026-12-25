@@ -92,13 +92,4 @@ class PluginSettingsTest {
         assertTrue(PluginSettings(listOf(blocked, plugin)).hasKey(AiProvider.ANTHROPIC))
         assertFailsWith<IOException> { PluginSettings(listOf(blocked)).save() }
     }
-
-    @Test
-    fun `folders are tidied and a blank one brings back the default`() {
-        val settings = PluginSettings(listOf(dir))
-        settings.vault = " /Note/My vault/ "
-        assertEquals("Note/My vault", settings.vault)
-        settings.vault = " / "
-        assertEquals("Document/Obsidian", settings.vault)
-    }
 }

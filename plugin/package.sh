@@ -13,11 +13,15 @@ unzip -tq "$package"
 unzip -p "$package" PluginConfig.json | python3 -c '
 import json, sys
 config = json.load(sys.stdin)
-expected = {"nativeCodePackage": "/app.npk",
-            "reactPackages": ["dev.snocr.plugin.AskClaudePackage"]}
+expected = {"nativeCodePackage": ["/app.npk"],
+            "reactPackages": ["com.rnfs.RNFSPackage", "dev.snocr.plugin.AskClaudePackage"],
+            "uses-permissions": ["plugin.permission.FILE:DELETE", "plugin.permission.FILE:READ",
+                                 "plugin.permission.FILE:WRITE", "plugin.permission.INTERNET"]}
 for name, value in expected.items():
-    if config.get(name) != value:
-        sys.exit(f"{name} is {config.get(name)!r}, expected {value!r}")
+    found = config.get(name) or []
+    found = sorted([found] if isinstance(found, str) else found)
+    if found != value:
+        sys.exit(f"{name} is {found}, expected {value}")
 '
 contents=$(unzip -Z1 "$package")
 grep -qx app.npk <<<"$contents"
