@@ -16,7 +16,38 @@ handwritten `.note` files, type a question, and Claude reads your handwriting
   and you can share images/PDFs from other apps into Claude Notes.
 - E-ink friendly UI: high contrast, no animations.
 
-## Install on the Manta
+## Two ways to use it
+
+- **The Claude & Obsidian plugin** works inside Supernote's own notebooks: lasso
+  a handwritten question and the answer is written on the page below it. It also
+  syncs an Obsidian vault with the Supernote in both directions. New, and not yet
+  tried on a device. See below.
+- **The Claude Notes app** is a separate app with its own notebook browser,
+  reader and chat. The rest of this README describes it.
+
+## The Claude & Obsidian plugin
+
+Install it:
+
+1. Download `AskClaude.snplg` from the
+   [**sideload-latest** release](https://github.com/JeremieSD/supernote-ocr-claude/releases/tag/sideload-latest)
+   and copy it to the Manta's `MyStyle` folder.
+2. On the Manta, open **Settings → Apps → Plugins → Add Plugin** and pick it.
+   This needs firmware with plugin support (Chauvet 3.29.44 or later).
+3. Open a notebook, tap **Obsidian** in the toolbar and allow file access.
+4. For questions, tap **Ask Claude** and add an Anthropic or OpenRouter API key.
+   For your vault, set up WebDAV or GitHub.
+
+Ask a question: write it in any notebook, lasso it together with the notes it is
+about, and tap **Ask Claude**. The answer goes into the first blank space below
+as a text box that you can edit, move or undo. The question and answer are also
+kept in your vault. Only a picture of the lassoed area is sent, to the provider
+you chose.
+
+Everything else, including sync, reading the vault and turning notebooks into
+notes, is in [plugin/README.md](plugin/README.md).
+
+## Install the app on the Manta
 
 1. Grab `app-release.apk` from the
    [**sideload-latest** release](https://github.com/JeremieSD/supernote-ocr-claude/releases/tag/sideload-latest)
@@ -43,6 +74,7 @@ Anthropic API for the model to read (see their
 |---|---|---|
 | `notekit/` | Kotlin port of the Supernote `.note` parser/decoder/renderer | pure JVM — tested on any machine |
 | `claudekit/` | Minimal Anthropic Messages API client (SSE streaming, vision, prompt caching, refusal fallbacks) | pure JVM — tested on any machine |
+| `plugin/` | The Claude & Obsidian notebook plugin (React Native, with `claudekit` in its native part) | Supernote's PluginHost |
 | `app/` | The Android app (file browser, ask screen, settings) | Supernote Manta (Android 11), min SDK 26 |
 | `tools/make_golden.py` | Golden-data generator: synthesizes `.note` files and renders them with supernotelib | dev machine |
 
